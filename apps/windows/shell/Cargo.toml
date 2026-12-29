@@ -1,0 +1,37 @@
+[package]
+name = "gloam-windows"
+description = "Gloam for Windows — Chromium-powered (WebView2) privacy browser shell with adblock-rust, themes, widgets and bookmarks. Developed by Ayush Gupta."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+name = "gloam_windows"
+path = "src/lib.rs"
+
+[[bin]]
+name = "Gloam"
+path = "src/main.rs"
+
+[dependencies]
+gloam-filter = { path = "../../../core/crates/gloam-filter" }
+gloam-recipes = { path = "../../../core/crates/gloam-recipes" }
+gloam-url = { path = "../../../core/crates/gloam-url" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+sha2 = "=0.10.9"
+webview2-com = "=0.39.1"
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

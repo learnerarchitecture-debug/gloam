@@ -1,0 +1,75 @@
+{
+  "name": "Gloam",
+  "tagline": "The quiet browser.",
+  "positioning": "Built for architecture.",
+  "developer": "Ayush Gupta",
+  "attribution": "Developed by Ayush Gupta",
+  "copyright": "© 2026 Ayush Gupta",
+  "themes": {
+    "blue-hour": {
+      "label": "Blue Hour",
+      "mode": "dark",
+      "colors": {
+        "bg.base": "#070A0F",
+        "bg.surface": "#0F1620",
+        "bg.elevated": "#151F2C",
+        "bg.overlay": "#0B1119",
+        "bg.inset": "#0A0F16",
+        "border": "#243041",
+        "border.strong": "#33465E",
+        "text.primary": "#E8EDF3",
+        "text.secondary": "#A9B6C5",
+        "text.muted": "#7D8A99",
+        "text.inverse": "#070A0F",
+        "accent.violet": "#7C5CFF",
+        "accent.dusk": "#FF5C7A",
+        "accent.signal": "#3DDC97",
+        "accent.blueprint": "#5BA8FF",
+        "accent.private": "#9CA3FF",
+        "grid.line": "#1B2A3D",
+        "warning": "#FFB454",
+        "danger": "#FF4D6D",
+        "selection": "#7C5CFF40",
+        "focus.ring": "#7C5CFF"
+      },
+      "gradients": {
+        "accent": "linear-gradient(135deg, #7C5CFF 0%, #FF5C7A 100%)",
+        "horizon": "linear-gradient(90deg, rgba(124,92,255,0) 0%, #7C5CFF 35%, #FF5C7A 65%, rgba(255,92,122,0) 100%)",
+        "glow": "radial-gradient(ellipse at 50% 100%, rgba(124,92,255,0.28), rgba(255,92,122,0.12) 40%, transparent 70%)"
+      },
+      "typography": {
+        "display": "Sora, 'Segoe UI', system-ui, sans-serif",
+        "body": "Inter, 'Segoe UI', system-ui, sans-serif",
+        "mono": "'JetBrains Mono', 'Cascadia Code', Consolas, monospace",
+        "scale": {
+          "xs": "11px",
+          "sm": "12px",
+          "md": "14px",
+          "lg": "16px",
+          "xl": "20px",
+          "2xl": "26px",
+          "3xl": "34px"
+        }
+      },
+      "radius": {
+        "xs": "4px",
+        "sm": "8px",
+        "md": "10px",
+        "lg": "14px",
+        "full": "999px"
+      },
+      "motion": {
+        "fast": "110ms",
+        "base": "140ms",
+        "slow": "220ms",
+        "easing": "cubic-bezier(0.2, 0.8, 0.2, 1)"
+      },
+      "motifs": {
+        "draftingGrid": "64px blueprint grid at 6-8% opacity for empty states, new tab, boards and drawing backgrounds",
+        "compassArcs": "dashed blueprint arcs used sparingly in onboarding and empty states",
+        "titleblock": "metadata strips use JetBrains Mono, uppercase micro-labels, blueprint-blue ticks",
+        "horizon": "single violet-to-dusk horizon glow line as brand signature"
+      }
+    }
+  }
+}

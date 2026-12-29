@@ -1,0 +1,130 @@
+/* Gloam — Blue Hour theme tokens
+   Developed by Ayush Gupta · © 2026 Ayush Gupta */
+
+:root,
+[data-gloam-theme="blue-hour"] {
+  /* Core surfaces */
+  --gloam-bg-base: #070a0f;
+  --gloam-bg-surface: #0f1620;
+  --gloam-bg-elevated: #151f2c;
+  --gloam-bg-overlay: #0b1119;
+  --gloam-bg-inset: #0a0f16;
+
+  /* Lines & text */
+  --gloam-border: #243041;
+  --gloam-border-strong: #33465e;
+  --gloam-text-primary: #e8edf3;
+  --gloam-text-secondary: #a9b6c5;
+  --gloam-text-muted: #7d8a99;
+  --gloam-text-inverse: #070a0f;
+
+  /* Accents */
+  --gloam-accent-violet: #7c5cff;
+  --gloam-accent-dusk: #ff5c7a;
+  --gloam-accent-signal: #3ddc97;
+  --gloam-accent-blueprint: #5ba8ff;
+  --gloam-accent-private: #9ca3ff;
+  --gloam-grid-line: #1b2a3d;
+  --gloam-warning: #ffb454;
+  --gloam-danger: #ff4d6d;
+  --gloam-focus-ring: #7c5cff;
+  --gloam-selection: rgba(124, 92, 255, 0.25);
+
+  /* Gradients */
+  --gloam-gradient-accent: linear-gradient(135deg, #7c5cff 0%, #ff5c7a 100%);
+  --gloam-gradient-horizon: linear-gradient(
+    90deg,
+    rgba(124, 92, 255, 0) 0%,
+    #7c5cff 35%,
+    #ff5c7a 65%,
+    rgba(255, 92, 122, 0) 100%
+  );
+  --gloam-gradient-glow: radial-gradient(
+    ellipse at 50% 100%,
+    rgba(124, 92, 255, 0.28),
+    rgba(255, 92, 122, 0.12) 40%,
+    transparent 70%
+  );
+
+  /* Typography */
+  --gloam-font-display: "Sora", "Segoe UI", system-ui, sans-serif;
+  --gloam-font-body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --gloam-font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+  --gloam-text-xs: 11px;
+  --gloam-text-sm: 12px;
+  --gloam-text-md: 14px;
+  --gloam-text-lg: 16px;
+  --gloam-text-xl: 20px;
+  --gloam-text-2xl: 26px;
+  --gloam-text-3xl: 34px;
+
+  /* Geometry & motion */
+  --gloam-radius-xs: 4px;
+  --gloam-radius-sm: 8px;
+  --gloam-radius-md: 10px;
+  --gloam-radius-lg: 14px;
+  --gloam-radius-full: 999px;
+  --gloam-motion-fast: 110ms;
+  --gloam-motion-base: 140ms;
+  --gloam-motion-slow: 220ms;
+  --gloam-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Drafting-grid motif */
+  --gloam-grid-size: 64px;
+  --gloam-grid-pattern: linear-gradient(
+      to right,
+      rgba(91, 168, 255, 0.07) 1px,
+      transparent 1px
+    ),
+    linear-gradient(to bottom, rgba(91, 168, 255, 0.07) 1px, transparent 1px);
+}
+
+/* Base helpers */
+.gloam-surface {
+  background: var(--gloam-bg-surface);
+  color: var(--gloam-text-primary);
+  border: 1px solid var(--gloam-border);
+  border-radius: var(--gloam-radius-md);
+  font-family: var(--gloam-font-body);
+  font-size: var(--gloam-text-md);
+}
+
+.gloam-drafting-bg {
+  background-color: var(--gloam-bg-base);
+  background-image: var(--gloam-grid-pattern);
+  background-size: var(--gloam-grid-size) var(--gloam-grid-size);
+}
+
+.gloam-horizon {
+  height: 2px;
+  border-radius: var(--gloam-radius-full);
+  background: var(--gloam-gradient-horizon);
+  box-shadow: 0 0 18px rgba(124, 92, 255, 0.45), 0 0 28px rgba(255, 92, 122, 0.25);
+}
+
+.gloam-titleblock {
+  font-family: var(--gloam-font-mono);
+  font-size: var(--gloam-text-xs);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gloam-text-muted);
+}
+
+.gloam-btn-primary {
+  background: var(--gloam-gradient-accent);
+  color: #ffffff;
+  border: 0;
+  border-radius: var(--gloam-radius-sm);
+  font-family: var(--gloam-font-display);
+  font-weight: 600;
+  padding: 10px 16px;
+  transition: filter var(--gloam-motion-base) var(--gloam-ease),
+    transform var(--gloam-motion-base) var(--gloam-ease);
+}
+.gloam-btn-primary:hover {
+  filter: brightness(1.08);
+}
+.gloam-btn-primary:focus-visible {
+  outline: 2px solid var(--gloam-focus-ring);
+  outline-offset: 2px;
+}

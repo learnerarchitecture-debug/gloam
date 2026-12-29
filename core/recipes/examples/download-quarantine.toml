@@ -1,0 +1,22 @@
+# Gloam recipe example — v1.0
+# Quarantine executable downloads.
+# Developed by Ayush Gupta
+
+id = "download-quarantine"
+name = "Quarantine executables"
+description = "Executable downloads are quarantined and the user is notified."
+version = 1
+enabled = true
+priority = 60
+capabilities = ["write_downloads", "notifications"]
+
+[[triggers]]
+kind = "download_complete"
+extension = "exe"
+
+[[actions]]
+kind = "quarantine_download"
+
+[[actions]]
+kind = "notify"
+message = "Executable download quarantined."

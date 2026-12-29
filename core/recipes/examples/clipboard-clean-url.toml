@@ -1,0 +1,22 @@
+# Gloam recipe example — v1.1
+# Copied URLs are cleaned and opened privately.
+# Developed by Ayush Gupta
+
+id = "clipboard-clean-url"
+name = "Clean copied URL"
+description = "Pasted URLs open in a private tab with tracking params stripped."
+version = 1
+enabled = true
+priority = 50
+capabilities = ["read_clipboard_on_paste", "manage_tabs", "notifications"]
+
+[[triggers]]
+kind = "clipboard_paste"
+clipboard = "url"
+
+[[actions]]
+kind = "open_private"
+
+[[actions]]
+kind = "notify"
+message = "Clean URL opened privately."

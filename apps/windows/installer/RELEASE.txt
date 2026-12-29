@@ -1,0 +1,97 @@
+GLOAM 1.1.0 - WINDOWS
+=====================
+
+Thank you for trying Gloam.
+
+Gloam - The quiet browser. Built for architecture.
+Developed by Ayush Gupta
+(c) 2026 Ayush Gupta
+
+WHAT THIS IS
+  A privacy-first, ad-free browser shell for Windows built in Rust and
+  powered by the Microsoft Edge WebView2 runtime (Chromium). It is not yet
+  a full Chromium fork; the long-term engine direction is a full Chromium
+  fork with adblock-rust, as described in docs\V1.1_ROADMAP.md.
+
+WHAT WORKS IN 1.1.0
+  - Tabs, omnibox, back / forward / reload / home, bookmarks, menu shortcuts
+  - Full ad, tracker and scriptlet blocking across all websites with
+    adblock-rust and the Gloam Shield suite: Gloam Base + EasyList,
+    EasyPrivacy, uBlock Origin filters/privacy and Peter Lowe's list
+    (154,537 rules) plus 216 Brave scriptlet/redirect resources. Blocked
+    requests are answered locally, $redirect rules serve harmless stubs,
+    tracking parameters are stripped from navigations, XHR and fetch
+    requests, and cosmetic hiding plus scriptlets run on every page.
+    Includes custom filter rules in Settings > Privacy (your own EasyList /
+    uBlock Origin rules layered on the bundled suite). A dedicated YouTube
+    script tags InnerTube playback requests with the uBlock Origin eafg
+    ad-free marker, prunes remaining ad metadata, hides ad slots and the
+    anti-adblock wall, patches SABR backoff, and auto-skips residual ads as
+    a last-resort backstop (best-effort against YouTube's web client).
+    Per-tab/session blocked counters and a shields toggle
+  - Google as the default search engine (DuckDuckGo, Brave Search, Bing,
+    Startpage and Wikipedia also available); clicking the omnibox selects
+    the whole address
+  - URL tracking-parameter cleaning and architecture bangs (gloam-url)
+  - Private tabs on a separate WebView2 InPrivate profile, with tinted chrome
+    and a clear Private indicator; private tabs stay out of history and
+    session restore
+  - Full dark mode for web pages (preferred colour scheme + auto-darkening
+    script for light sites that do not ship dark styles)
+  - Appearance themes, all dark: Blue Hour (default), Blueprint, Nocturne,
+    and Aurora - a coloured theme whose whole palette follows the accent
+    colour you choose. No light theme is included.
+  - Settings at gloam://settings: themes and accent, launch and home,
+    default zoom, restore tabs, search engine, open searches in the current
+    tab or a new tab, widgets, history filter/delete/clear, privacy toggles
+    (shields, custom filter rules, URL cleaning, history recording, pop-ups,
+    GPC/DNT), Android sync, browsing data clearing, updates, shortcuts, reset
+    options and About
+  - Local-network Android sync: Settings > Device sync turns on a private
+    endpoint on your local network. Pair the Gloam Android app once with the
+    one-time code (the code is consumed at pairing); afterwards the phone
+    authenticates with its own long-lived device token and bookmarks and
+    history merge both ways over Wi-Fi. Paired devices can be forgotten at
+    any time. No account, no cloud relay and no telemetry.
+  - Auto-update through GitHub: Gloam checks the public repository
+    learnerarchitecture-debug/gloam for newer Releases at startup (and from
+    Settings > Updates). When one exists, the new-tab page shows an update
+    card with What's new, Download & install and Later. Gloam downloads the
+    GloamSetup-*.exe asset directly from the Release over HTTPS, verifies its
+    size, executable header and GitHub SHA-256 digest, runs the installer
+    silently and relaunches itself. The v1.1.0 Release is published there;
+    future Releases with a higher tag are detected automatically.
+  - Local-only storage under %LOCALAPPDATA%\Gloam (settings.json, history.json,
+    session.json, WebView2 profile). No telemetry is collected.
+
+REQUIREMENTS
+  - Windows 10 (1809+) or Windows 11, 64-bit
+  - Microsoft Edge WebView2 Runtime (included with current Windows; install
+    "Evergreen WebView2 Runtime" from Microsoft if it is missing)
+  - An internet connection for browsing and update checks
+
+GOOD TO KNOW
+  - Gloam.exe, this installer and the uninstaller are signed with the
+    self-signed Gloam Code Signing certificate (not a public CA). The public
+    certificate is installed under signing\gloam-codesign.cer; import it
+    into your trusted stores (see signing\README.md) if Windows reports an
+    untrusted publisher on another PC. A self-signed certificate does not
+    establish SmartScreen reputation, so SmartScreen may still warn on other
+    PCs until a CA-issued certificate is used.
+  - YouTube ad blocking is best-effort against YouTube's current web client:
+    ads can return after YouTube changes, and server-side inserted ads cannot
+    be removed client-side. The bundled filter lists are a snapshot; there is
+    no signed component-update pipeline yet.
+  - Sync is local-network only (your PC and phone on the same Wi-Fi, or USB
+    with adb reverse). It is not a cloud sync service and does not sync tabs
+    or passwords.
+  - Gloam for Android is a WebView-based browser shell with a matching
+    one-time pairing sync client, not a full Chromium fork yet.
+  - Still on the roadmap: full Chromium fork, maintained DNS/DoH/DoT,
+    location shifting/tunnel, image search, drawing/PDF tools, signed feed
+    and a CA-issued code-signing certificate.
+
+UNINSTALL
+  Open Windows Settings > Apps > Installed apps > Gloam > Uninstall, or run
+  unins000.exe in the install folder. Your local Gloam data in
+  %LOCALAPPDATA%\Gloam can be removed separately if you want a clean slate.

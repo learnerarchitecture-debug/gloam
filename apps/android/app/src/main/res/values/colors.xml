@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gloam Blue Hour palette (brand/tokens/blue-hour.json is the source of truth) -->
+<resources>
+    <color name="gloam_bg">#070A0F</color>
+    <color name="gloam_surface">#0F1620</color>
+    <color name="gloam_elevated">#151F2C</color>
+    <color name="gloam_border">#243041</color>
+    <color name="gloam_text">#E8EDF3</color>
+    <color name="gloam_text_secondary">#A9B6C5</color>
+    <color name="gloam_text_muted">#7D8A99</color>
+    <color name="gloam_violet">#7C5CFF</color>
+    <color name="gloam_dusk">#FF5C7A</color>
+    <color name="gloam_signal">#3DDC97</color>
+    <color name="gloam_blueprint">#5BA8FF</color>
+    <color name="gloam_private">#9CA3FF</color>
+    <color name="gloam_warning">#FFB454</color>
+    <color name="gloam_danger">#FF4D6D</color>
+</resources>

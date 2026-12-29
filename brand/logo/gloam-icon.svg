@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Gloam app icon">
+  <title>Gloam</title>
+  <defs>
+    <linearGradient id="gloam-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0F1620"/>
+      <stop offset="1" stop-color="#070A0F"/>
+    </linearGradient>
+    <linearGradient id="gloam-ember" x1="140" y1="112" x2="380" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7C5CFF"/>
+      <stop offset="1" stop-color="#FF5C7A"/>
+    </linearGradient>
+    <linearGradient id="gloam-horizon" x1="92" y1="408" x2="420" y2="408" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7C5CFF" stop-opacity="0"/>
+      <stop offset="0.35" stop-color="#7C5CFF"/>
+      <stop offset="0.65" stop-color="#FF5C7A"/>
+      <stop offset="1" stop-color="#FF5C7A" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="gloam-grid" width="64" height="64" patternUnits="userSpaceOnUse">
+      <path d="M64 0H0V64" fill="none" stroke="#5BA8FF" stroke-opacity="0.08" stroke-width="1"/>
+    </pattern>
+    <filter id="gloam-blur" filterUnits="userSpaceOnUse" x="-100" y="-100" width="712" height="712">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#gloam-bg)"/>
+  <rect width="512" height="512" rx="112" fill="url(#gloam-grid)"/>
+
+  <circle cx="256" cy="236" r="184" fill="none" stroke="#5BA8FF" stroke-opacity="0.16" stroke-width="1.5" stroke-dasharray="3 10"/>
+
+  <g stroke="#5BA8FF" stroke-opacity="0.24" stroke-width="1.5" stroke-linecap="round" fill="none">
+    <path d="M64 96V64h32"/>
+    <path d="M448 96V64h-32"/>
+    <path d="M64 160v-18"/>
+    <path d="M448 160v-18"/>
+  </g>
+
+  <line x1="92" y1="408" x2="420" y2="408" stroke="url(#gloam-horizon)" stroke-width="26" stroke-linecap="round" opacity="0.55" filter="url(#gloam-blur)"/>
+  <line x1="92" y1="408" x2="420" y2="408" stroke="url(#gloam-horizon)" stroke-width="4" stroke-linecap="round"/>
+
+  <path d="M345 150A124 124 0 1 0 345 322L345 242L286 242" fill="none" stroke="#7C5CFF" stroke-opacity="0.4" stroke-width="66" stroke-linecap="round" stroke-linejoin="round" filter="url(#gloam-blur)"/>
+  <path d="M345 150A124 124 0 1 0 345 322L345 242L286 242" fill="none" stroke="url(#gloam-ember)" stroke-width="54" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

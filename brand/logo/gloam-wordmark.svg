@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 210" width="660" height="210" role="img" aria-label="Gloam wordmark">
+  <title>Gloam</title>
+  <defs>
+    <linearGradient id="gloam-word-horizon" x1="26" y1="0" x2="600" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7C5CFF"/>
+      <stop offset="0.55" stop-color="#7C5CFF"/>
+      <stop offset="1" stop-color="#FF5C7A" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <text x="22" y="130" font-family="Sora, 'Segoe UI', Inter, Arial, sans-serif" font-size="112" font-weight="600" letter-spacing="-6" fill="#E8EDF3">gloam</text>
+  <rect x="26" y="154" width="574" height="2" rx="1" fill="url(#gloam-word-horizon)"/>
+</svg>

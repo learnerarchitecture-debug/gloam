@@ -1,0 +1,29 @@
+# Gloam — Rust workspace root
+# Developed by Ayush Gupta · © 2026 Ayush Gupta
+[workspace]
+resolver = "2"
+members = [
+    "core/crates/gloam-recipes",
+    "core/crates/gloam-feed",
+    "core/crates/gloam-url",
+    "core/crates/gloam-filter",
+    "apps/windows/shell",
+]
+
+[workspace.package]
+version = "1.1.0"
+edition = "2021"
+authors = ["Ayush Gupta"]
+publish = false
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Keep the filter-list parser fast in debug/test builds too: parsing the
+# bundled EasyList/EasyPrivacy/uBO suite at opt-level 0 is painfully slow.
+[profile.dev.package.adblock]
+opt-level = 2

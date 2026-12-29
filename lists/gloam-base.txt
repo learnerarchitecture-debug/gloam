@@ -1,0 +1,243 @@
+# Gloam Base Filter List
+# For the Gloam browser (Windows) — ad-free, tracker-free browsing foundation.
+# Uses standard Adblock Plus filter syntax and is loaded by adblock-rust
+# (Brave's open-source filter engine, MPL-2.0).
+#
+# Developed by Ayush Gupta · © 2026 Ayush Gupta
+#
+# This is Gloam's curated first-party-safe layer. It is loaded first alongside
+# the bundled community suite (EasyList, EasyPrivacy, uBlock Origin filters and
+# privacy list, Peter Lowe's list) and Brave's scriptlet resources. It focuses
+# on major ad networks, analytics/tracking beacons and YouTube ad endpoints;
+# the community lists cover the long tail across websites and streaming sites.
+# Filters are applied by the native browser shell at request time.
+
+[Adblock Plus 2.0]
+! Title: Gloam Base Filters
+! Version: 2026.12.2
+! Expires: 7 days
+! Homepage: https://example.invalid/gloam-filters (placeholder; no network fetch)
+
+! ---------------------------------------------------------------------------
+! Ad networks & exchanges
+! ---------------------------------------------------------------------------
+||doubleclick.net^$third-party
+||googlesyndication.com^$third-party
+||googleadservices.com^$third-party
+||googleads.g.doubleclick.net^
+||adservice.google.com^
+||adsafeprotected.com^$third-party
+||adnxs.com^$third-party
+||adsrvr.org^$third-party
+||amazon-adsystem.com^$third-party
+||casalemedia.com^$third-party
+||contextweb.com^$third-party
+||criteo.com^$third-party
+||criteo.net^$third-party
+||flashtalking.com^$third-party
+||gumgum.com^$third-party
+||indexww.com^$third-party
+||mgid.com^$third-party
+||moatads.com^$third-party
+||openx.net^$third-party
+||outbrain.com^$third-party
+||pubmatic.com^$third-party
+||revcontent.com^$third-party
+||rubiconproject.com^$third-party
+||sharethrough.com^$third-party
+||spotxchange.com^$third-party
+||taboola.com^$third-party
+||teads.tv^$third-party
+||yieldmo.com^$third-party
+||zedo.com^$third-party
+||smartadserver.com^$third-party
+||adform.net^$third-party
+||advertising.com^$third-party
+||adroll.com^$third-party
+||3lift.com^$third-party
+||bidswitch.net^$third-party
+||liadm.com^$third-party
+||rlcdn.com^$third-party
+||crwdcntrl.net^$third-party
+||mathtag.com^$third-party
+||2mdn.net^$third-party
+||serving-sys.com^$third-party
+||fwmrm.net^$third-party
+||imrworldwide.com^$third-party
+||scorecardresearch.com^$third-party
+||comscore.com^$third-party
+||quantserve.com^$third-party
+||quantcount.com^$third-party
+||demdex.net^$third-party
+||omtrdc.net^$third-party
+||everesttech.net^$third-party
+||bluekai.com^$third-party
+||krxd.net^$third-party
+||agkn.com^$third-party
+||exelator.com^$third-party
+||tapad.com^$third-party
+||zemanta.com^$third-party
+||simpli.fi^$third-party
+||creativecdn.com^$third-party
+||adacdn.com^$third-party
+||ad-delivery.net^$third-party
+||adnium.com^$third-party
+||adpushup.com^$third-party
+||adthrive.com^$third-party
+||mediavine.com^$third-party
+||ezoic.net^$third-party
+||ezojs.com^$third-party
+||onesignal.com^$third-party
+||propellerads.com^$third-party
+||popads.net^$third-party
+||popcash.net^$third-party
+||adsterra.com^$third-party
+||hilltopads.net^$third-party
+||exoclick.com^$third-party
+||juicyads.com^$third-party
+||trafficjunky.net^$third-party
+||adcash.com^$third-party
+||clickadu.com^$third-party
+||onclickads.net^$third-party
+||mgid.com^$third-party
+||adskeeper.com^$third-party
+||bidvertiser.com^$third-party
+||infolinks.com^$third-party
+||adf.ly^$third-party
+||shorte.st^$third-party
+||linkbucks.com^$third-party
+
+! ---------------------------------------------------------------------------
+! Analytics & session replay
+! ---------------------------------------------------------------------------
+||google-analytics.com^$third-party
+||googletagmanager.com^$third-party
+||googletagservices.com^$third-party
+||analytics.google.com^$third-party
+||ssl.google-analytics.com^
+||mixpanel.com^$third-party
+||segment.io^$third-party
+||segment.com^$third-party
+||amplitude.com^$third-party
+||heap.io^$third-party
+||heapanalytics.com^$third-party
+||fullstory.com^$third-party
+||hotjar.com^$third-party
+||hotjar.io^$third-party
+||clarity.ms^$third-party
+||mouseflow.com^$third-party
+||crazyegg.com^$third-party
+||luckyorange.com^$third-party
+||inspectlet.com^$third-party
+||smartlook.com^$third-party
+||logrocket.com^$third-party
+||newrelic.com^$third-party
+||nr-data.net^$third-party
+||bugsnag.com^$third-party
+||rollbar.com^$third-party
+||kissmetrics.com^$third-party
+||kissmetrics.io^$third-party
+||optimizely.com^$third-party
+||vwo.com^$third-party
+||visualwebsiteoptimizer.com^$third-party
+||chartbeat.com^$third-party
+||chartbeat.net^$third-party
+||parsely.com^$third-party
+||addthis.com^$third-party
+||sharethis.com^$third-party
+||statcounter.com^$third-party
+||histats.com^$third-party
+||statcounter.com^
+||yandex.ru/metrika^$third-party
+||mc.yandex.ru^$third-party
+||top-fwz1.mail.ru^$third-party
+||mradar.com^$third-party
+||imrworldwide.com^
+||sitescout.com^$third-party
+||adobedtm.com^$third-party
+||omappapi.com^$third-party
+||omnisnippet1.com^$third-party
+||branch.io^$third-party
+||appsflyer.com^$third-party
+||adjust.com^$third-party
+||kochava.com^$third-party
+||singular.net^$third-party
+||clicky.com^$third-party
+||plausible.io^$third-party
+||umami.is^$third-party
+||matomo.cloud^$third-party
+
+! ---------------------------------------------------------------------------
+! Social embeds, pixels & tracking scripts
+! ---------------------------------------------------------------------------
+||facebook.com/tr^$third-party
+||facebook.com/tr/^$third-party
+||facebook.net/en_US/fbevents.js^$third-party
+||connect.facebook.net^$third-party
+||pixel.facebook.com^$third-party
+||an.facebook.com^$third-party
+||ads-twitter.com^$third-party
+||static.ads-twitter.com^$third-party
+||analytics.twitter.com^$third-party
+||t.co/i/adsct^$third-party
+||ads.linkedin.com^$third-party
+||px.ads.linkedin.com^$third-party
+||snap.licdn.com^$third-party
+||sc-static.net^$third-party
+||tr.snapchat.com^$third-party
+||ads.pinterest.com^$third-party
+||ct.pinterest.com^$third-party
+||analytics.tiktok.com^$third-party
+||business-api.tiktok.com^$third-party
+||ads.tiktok.com^$third-party
+||widgets.pinterest.com^$third-party
+||platform.twitter.com/widgets/tweet_button^$third-party
+
+! ---------------------------------------------------------------------------
+! YouTube ads — network layer (telemetry / ad endpoints only; never the player
+! API itself). The in-player ad metadata is stripped by Gloam's document-start
+! YouTube script (shell/src/youtube.rs), which also hides ad slots and handles
+! the SABR backoff wait.
+! ---------------------------------------------------------------------------
+||youtube.com/api/stats/ads^
+||youtube.com/api/stats/adbreak^
+||youtube.com/api/stats/atr^
+||youtube.com/api/stats/delayplay^
+||youtube.com/api/stats/qoe^
+||youtube.com/get_midroll_info^
+||youtube.com/pagead/^
+||youtube.com/ptracking^
+||youtube.com/csi_204^
+||youtube.com/youtubei/v1/log_event^
+||youtube-nocookie.com/get_midroll_info^
+||youtube-nocookie.com/api/stats/ads^
+||youtube-nocookie.com/pagead/^
+||googlevideo.com/videogoodput^
+
+! ---------------------------------------------------------------------------
+! Common tracking pixels / URL patterns
+! ---------------------------------------------------------------------------
+/pixel.gif?$image,third-party
+/pixel.png?$image,third-party
+/__utm.gif^$image,third-party
+/collect?v=1^$third-party
+/gtag/js?$script,third-party
+/analytics.js$script,third-party
+/fbevents.js$script,third-party
+/hotjar-$script,third-party
+/clarity.js$script,third-party
+/adsbygoogle.js$script,third-party
+/pagead/js/adsbygoogle.js^$third-party
+/ads/ga-audiences^$third-party
+/ads/ga-audiences?^$third-party
+/adserver/$third-party
+/adserver/*$image,third-party
+/banner_ad.$image,third-party
+/popunder.$third-party
+
+! ---------------------------------------------------------------------------
+! First-party-safe exceptions
+! ---------------------------------------------------------------------------
+! Never break the browser's own internal pages or localhost dev servers.
+@@||localhost^
+@@||127.0.0.1^

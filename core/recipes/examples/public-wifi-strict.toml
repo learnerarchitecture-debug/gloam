@@ -1,0 +1,23 @@
+# Gloam recipe example — v1.0
+# Public Wi-Fi triggers strict mode.
+# Developed by Ayush Gupta
+
+id = "public-wifi-strict"
+name = "Public Wi-Fi strict mode"
+description = "When joining an unknown Wi-Fi network, raise shields and notify."
+version = 1
+enabled = true
+priority = 10
+capabilities = ["site_settings_write", "notifications"]
+
+[[triggers]]
+kind = "network_change"
+network = "wifi"
+
+[[actions]]
+kind = "set_shields"
+level = "maximum"
+
+[[actions]]
+kind = "notify"
+message = "Public network detected — strict mode on."

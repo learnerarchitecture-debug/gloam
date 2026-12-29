@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="gloam_bg">#070A0F</color>
+    <color name="gloam_accent_violet">#7C5CFF</color>
+    <color name="gloam_accent_dusk">#FF5C7A</color>
+    <color name="gloam_blueprint">#5BA8FF</color>
+</resources>

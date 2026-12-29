@@ -1,0 +1,18 @@
+# Gloam recipe example — v1.0
+# Hibernate background tabs after 15 minutes of idleness.
+# Developed by Ayush Gupta
+
+id = "auto-hibernate"
+name = "Hibernate idle tabs"
+description = "Tabs idle for 15 minutes are hibernated to save memory."
+version = 1
+enabled = true
+priority = 5
+capabilities = ["read_tabs", "manage_tabs"]
+
+[[triggers]]
+kind = "tab_idle"
+seconds = 900
+
+[[actions]]
+kind = "hibernate_tab"

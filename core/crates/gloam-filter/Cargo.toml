@@ -1,0 +1,12 @@
+[package]
+name = "gloam-filter"
+description = "Gloam ad/tracker filtering engine — adblock-rust bridge, bundled Gloam Base filter list and request decisions. Developed by Ayush Gupta."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+adblock = "=0.14.0"
+base64 = "=0.22.1"
+serde_json = "=1.0.157"

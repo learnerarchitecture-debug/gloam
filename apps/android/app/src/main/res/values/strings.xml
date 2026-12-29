@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Gloam</string>
+    <string name="tagline">The quiet browser. Built for architecture.</string>
+    <string name="credit">Developed by Ayush Gupta</string>
+    <string name="status">v1.1 FOUNDATIONS · ENGINE INTEGRATION NEXT</string>
+</resources>

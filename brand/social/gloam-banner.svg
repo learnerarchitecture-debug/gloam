@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="Gloam banner — The quiet browser. Built for architecture. Developed by Ayush Gupta">
+  <title>Gloam — The quiet browser. Built for architecture.</title>
+  <defs>
+    <linearGradient id="ban-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0F1620"/>
+      <stop offset="0.55" stop-color="#070A0F"/>
+      <stop offset="1" stop-color="#0B1119"/>
+    </linearGradient>
+    <radialGradient id="ban-glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#7C5CFF" stop-opacity="0.32"/>
+      <stop offset="0.5" stop-color="#FF5C7A" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#070A0F" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ban-blue" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#5BA8FF" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#5BA8FF" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="ban-grid" width="64" height="64" patternUnits="userSpaceOnUse">
+      <path d="M64 0H0V64" fill="none" stroke="#5BA8FF" stroke-opacity="0.075" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="ban-ember" x1="140" y1="112" x2="380" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7C5CFF"/>
+      <stop offset="1" stop-color="#FF5C7A"/>
+    </linearGradient>
+    <linearGradient id="ban-horizon" x1="92" y1="408" x2="420" y2="408" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7C5CFF" stop-opacity="0"/>
+      <stop offset="0.35" stop-color="#7C5CFF"/>
+      <stop offset="0.65" stop-color="#FF5C7A"/>
+      <stop offset="1" stop-color="#FF5C7A" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ban-rule" x1="88" y1="0" x2="650" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7C5CFF"/>
+      <stop offset="0.65" stop-color="#FF5C7A"/>
+      <stop offset="1" stop-color="#FF5C7A" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="ban-grid-icon" width="64" height="64" patternUnits="userSpaceOnUse">
+      <path d="M64 0H0V64" fill="none" stroke="#5BA8FF" stroke-opacity="0.08" stroke-width="1"/>
+    </pattern>
+    <filter id="ban-blur" filterUnits="userSpaceOnUse" x="-100" y="-100" width="712" height="712">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+  </defs>
+
+  <rect width="1280" height="640" rx="28" fill="url(#ban-bg)"/>
+  <rect width="1280" height="640" rx="28" fill="url(#ban-grid)"/>
+  <ellipse cx="940" cy="420" rx="440" ry="320" fill="url(#ban-glow)"/>
+  <ellipse cx="900" cy="330" rx="380" ry="300" fill="url(#ban-blue)"/>
+
+  <g fill="none" stroke="#5BA8FF">
+    <circle cx="950" cy="320" r="268" stroke-opacity="0.14" stroke-width="1.5" stroke-dasharray="4 12"/>
+    <circle cx="950" cy="320" r="350" stroke-opacity="0.08" stroke-width="1.5"/>
+  </g>
+
+  <g stroke="#5BA8FF" stroke-opacity="0.28" stroke-width="1.5" stroke-linecap="round" fill="none">
+    <path d="M56 80V56h24"/>
+    <path d="M1224 80V56h-24"/>
+    <path d="M56 560v24h24"/>
+    <path d="M1224 560v24h-24"/>
+  </g>
+
+  <!-- Right: app icon -->
+  <g transform="translate(762 118) scale(0.8)">
+    <rect width="512" height="512" rx="112" fill="url(#ban-bg)"/>
+    <rect width="512" height="512" rx="112" fill="url(#ban-grid-icon)"/>
+    <circle cx="256" cy="236" r="184" fill="none" stroke="#5BA8FF" stroke-opacity="0.16" stroke-width="1.5" stroke-dasharray="3 10"/>
+    <line x1="92" y1="408" x2="420" y2="408" stroke="url(#ban-horizon)" stroke-width="26" stroke-linecap="round" opacity="0.55" filter="url(#ban-blur)"/>
+    <line x1="92" y1="408" x2="420" y2="408" stroke="url(#ban-horizon)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M345 150A124 124 0 1 0 345 322L345 242L286 242" fill="none" stroke="#7C5CFF" stroke-opacity="0.4" stroke-width="66" stroke-linecap="round" stroke-linejoin="round" filter="url(#ban-blur)"/>
+    <path d="M345 150A124 124 0 1 0 345 322L345 242L286 242" fill="none" stroke="url(#ban-ember)" stroke-width="54" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Left: copy -->
+  <text x="88" y="150" font-family="'JetBrains Mono', Consolas, monospace" font-size="14" font-weight="500" letter-spacing="3.2" fill="#5BA8FF">ARCHITECTURE-FIRST PRIVATE BROWSER</text>
+
+  <text x="82" y="318" font-family="Sora, 'Segoe UI', Inter, Arial, sans-serif" font-size="136" font-weight="600" letter-spacing="-7" fill="#E8EDF3">gloam</text>
+
+  <rect x="88" y="344" width="562" height="4" rx="2" fill="url(#ban-rule)"/>
+
+  <text x="88" y="404" font-family="Sora, 'Segoe UI', Inter, Arial, sans-serif" font-size="38" font-weight="600" fill="#E8EDF3">The quiet browser.</text>
+  <text x="88" y="444" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="18" fill="#A9B6C5">No ads. No trackers. No noise. Built for architecture.</text>
+
+  <text x="88" y="548" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="15" font-weight="500" fill="#A9B6C5">Developed by Ayush Gupta</text>
+  <text x="88" y="574" font-family="Inter, 'Segoe UI', Arial, sans-serif" font-size="12.5" fill="#7D8A99">© 2026 Ayush Gupta · Windows · Android</text>
+</svg>

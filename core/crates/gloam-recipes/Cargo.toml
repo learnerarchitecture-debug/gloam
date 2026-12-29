@@ -1,0 +1,13 @@
+[package]
+name = "gloam-recipes"
+description = "Gloam automation recipe engine — schema, capability model, dry-run simulator and explain log (v1.1 foundations). Developed by Ayush Gupta."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+toml = "=0.9.5"
+thiserror = "=2.0.21"

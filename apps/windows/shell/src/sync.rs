@@ -1,0 +1,1198 @@
+//! Local-network device sync (Android -> Windows) for Gloam.
+//!
+//! Pairing is **one-time**: Gloam on Windows shows a 12-character pairing code
+//! in Settings, the Android app calls `POST /api/v1/pair` with that code and
+//! its device name once, and Windows consumes the code, returning a long-lived
+//! device token. Every later `POST /api/v1/sync` or `GET /api/v1/snapshot`
+//! authenticates with that device token, so the user never types the pairing
+//! code again.
+//!
+//! Only bookmarks and browsing history are exchanged. There is no account, no
+//! cloud relay and no outbound connection: data moves directly over the LAN.
+//!
+//! Developed by Ayush Gupta · © 2026 Ayush Gupta
+
+use std::collections::hash_map::RandomState;
+use std::collections::HashSet;
+use std::hash::{BuildHasher, Hash, Hasher};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream, UdpSocket};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, SyncSender};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+
+use crate::app::WM_GLOAM_EVENT;
+use crate::history::{self, History, HistoryEntry};
+use crate::theme::{
+    normalize_bookmark_url, sanitize_bookmark_title, Bookmark, Settings, MAX_BOOKMARKS,
+};
+
+pub const SYNC_PROTOCOL: u32 = 1;
+pub const DEFAULT_SYNC_PORT: u16 = 47_823;
+/// Length of the one-time pairing code (shown grouped as `XXXX-XXXX-XXXX`).
+pub const TOKEN_LEN: usize = 12;
+/// Length of a long-lived per-device token issued after pairing.
+pub const DEVICE_TOKEN_LEN: usize = 32;
+pub const MAX_PAIRED_DEVICES: usize = 16;
+pub const MAX_BODY_BYTES: usize = 512 * 1024;
+pub const MAX_INCOMING_BOOKMARKS: usize = 256;
+pub const MAX_INCOMING_HISTORY: usize = 2_000;
+
+const MAX_HEADER_BYTES: usize = 16 * 1024;
+const TOKEN_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+static TOKEN_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+// ---------------------------------------------------------------------------
+// Wire types
+// ---------------------------------------------------------------------------
+
+/// A paired Android (or other) device. Created once by `POST /api/v1/pair`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PairedDevice {
+    pub id: String,
+    pub name: String,
+    /// Long-lived bearer token. Stored only in this Windows profile and in
+    /// the paired app's private storage; never shown in the Settings page.
+    pub token: String,
+    pub paired_at: u64,
+    pub last_sync_at: u64,
+}
+
+impl Default for PairedDevice {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            token: String::new(),
+            paired_at: 0,
+            last_sync_at: 0,
+        }
+    }
+}
+
+/// Body of `POST /api/v1/pair`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PairRequest {
+    pub protocol: u32,
+    /// One-time pairing code shown in Gloam Settings (dashes optional).
+    pub code: String,
+    pub device_id: String,
+    pub device_name: String,
+}
+
+/// Body of `POST /api/v1/sync`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SyncPayload {
+    pub protocol: u32,
+    pub device_id: String,
+    pub device_name: String,
+    pub sent_at: u64,
+    pub bookmarks: Vec<Bookmark>,
+    pub history: Vec<HistoryEntry>,
+}
+
+/// Safe device details exposed to the Settings page (never the token).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairedDeviceInfo {
+    pub name: String,
+    pub paired_at: u64,
+    pub last_sync_at: u64,
+}
+
+/// Sync state embedded in the Settings page config.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncInfo {
+    pub enabled: bool,
+    pub running: bool,
+    pub port: u16,
+    pub device_name: String,
+    pub urls: Vec<String>,
+    /// One-time pairing code, or empty when no code is open (off, already
+    /// used, or not generated yet). The UI shows the paired state instead.
+    pub token_display: String,
+    pub paired_devices: Vec<PairedDeviceInfo>,
+    pub last_device: String,
+    pub last_at: u64,
+    pub last_bookmarks: u32,
+    pub last_history: u32,
+    pub error: String,
+}
+
+impl SyncInfo {
+    pub fn from_settings(settings: &Settings, running: bool, error: Option<&str>) -> Self {
+        let enabled = settings.sync_enabled;
+        let token_display = if enabled && settings.sync_token.len() == TOKEN_LEN {
+            format_token(&settings.sync_token)
+        } else {
+            String::new()
+        };
+        Self {
+            enabled,
+            running: enabled && running,
+            port: settings.sync_port,
+            device_name: settings.sync_device_name.clone(),
+            urls: local_urls(settings.sync_port),
+            token_display,
+            paired_devices: settings
+                .sync_paired_devices
+                .iter()
+                .map(|device| PairedDeviceInfo {
+                    name: device.name.clone(),
+                    paired_at: device.paired_at,
+                    last_sync_at: device.last_sync_at,
+                })
+                .collect(),
+            last_device: settings.sync_last_device.clone(),
+            last_at: settings.sync_last_at,
+            last_bookmarks: settings.sync_last_bookmarks,
+            last_history: settings.sync_last_history,
+            error: error.unwrap_or("").to_string(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pairing code + network helpers
+// ---------------------------------------------------------------------------
+
+/// Uppercase alphanumerics only; removes spaces/dashes from typed codes.
+pub fn normalize_token(input: &str) -> String {
+    input
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+fn random_chars(len: usize) -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = TOKEN_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let state = RandomState::new();
+    let mut bytes = Vec::with_capacity(len + 8);
+    let mut round = 0u64;
+    while bytes.len() < len {
+        let mut hasher = state.build_hasher();
+        now.hash(&mut hasher);
+        std::process::id().hash(&mut hasher);
+        seq.hash(&mut hasher);
+        round.hash(&mut hasher);
+        bytes.extend_from_slice(&hasher.finish().to_le_bytes());
+        round = round.wrapping_add(1);
+    }
+    let mut out = String::with_capacity(len);
+    for (i, byte) in bytes.iter().take(len).enumerate() {
+        let idx = (*byte as usize + i * 7) % TOKEN_ALPHABET.len();
+        out.push(TOKEN_ALPHABET[idx] as char);
+    }
+    out
+}
+
+/// Generate a 12-character one-time pairing code (60 bits).
+pub fn generate_token() -> String {
+    random_chars(TOKEN_LEN)
+}
+
+/// Generate a 32-character device token (160 bits) issued after pairing.
+pub fn generate_device_token() -> String {
+    random_chars(DEVICE_TOKEN_LEN)
+}
+
+/// Format a one-time pairing code as `ABCD-EFGH-JKLM` for display.
+pub fn format_token(token: &str) -> String {
+    let raw = normalize_token(token);
+    if raw.len() != TOKEN_LEN {
+        return raw;
+    }
+    format!("{}-{}-{}", &raw[0..4], &raw[4..8], &raw[8..12])
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// True when `provided` matches a 12-character pairing code.
+pub fn token_matches(expected: &str, provided: &str) -> bool {
+    let expected = normalize_token(expected);
+    let provided = normalize_token(provided);
+    expected.len() == TOKEN_LEN
+        && provided.len() == expected.len()
+        && constant_time_eq(expected.as_bytes(), provided.as_bytes())
+}
+
+/// True when `provided` matches a 32-character device token.
+pub fn device_token_matches(expected: &str, provided: &str) -> bool {
+    let expected = normalize_token(expected);
+    let provided = normalize_token(provided);
+    expected.len() == DEVICE_TOKEN_LEN
+        && provided.len() == expected.len()
+        && constant_time_eq(expected.as_bytes(), provided.as_bytes())
+}
+
+pub fn clean_device_name(input: &str) -> String {
+    let mut text: String = input
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(48)
+        .collect();
+    if text.is_empty() {
+        text = "Gloam PC".to_string();
+    }
+    text
+}
+
+pub fn clean_device_id(input: &str) -> String {
+    input
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+        .take(64)
+        .collect()
+}
+
+pub fn default_device_name() -> String {
+    let raw = std::env::var("COMPUTERNAME")
+        .ok()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| "Gloam PC".to_string());
+    clean_device_name(&raw)
+}
+
+/// Best-effort primary LAN IPv4 address of this PC. Connecting a UDP socket
+/// sends no packets; it only asks the routing table which local address would
+/// reach the outside world. Falls back to loopback when offline.
+pub fn local_lan_ip() -> Option<String> {
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    let addr = socket.local_addr().ok()?;
+    let ip = addr.ip();
+    if ip.is_loopback() || ip.is_unspecified() {
+        return None;
+    }
+    Some(ip.to_string())
+}
+
+/// Addresses shown in Settings: the Wi-Fi/LAN address first (reachable from a
+/// phone on the same network), then loopback for `adb reverse` USB sessions.
+pub fn local_urls(port: u16) -> Vec<String> {
+    let mut urls = Vec::new();
+    if let Some(ip) = local_lan_ip() {
+        urls.push(format!("http://{ip}:{port}"));
+    }
+    let loopback = format!("http://127.0.0.1:{port}");
+    if !urls.iter().any(|u| u == &loopback) {
+        urls.push(loopback);
+    }
+    urls
+}
+
+// ---------------------------------------------------------------------------
+// Merge helpers
+// ---------------------------------------------------------------------------
+
+/// Merge incoming bookmarks into the local list. Existing bookmarks are kept;
+/// duplicates (by canonical URL) and invalid URLs are skipped until the
+/// `MAX_BOOKMARKS` limit is reached. Returns the number added.
+pub fn merge_bookmarks(local: &mut Vec<Bookmark>, incoming: &[Bookmark]) -> usize {
+    let mut seen: HashSet<String> = local.iter().map(|b| b.url.clone()).collect();
+    let mut added = 0;
+    for bookmark in incoming {
+        if local.len() >= MAX_BOOKMARKS {
+            break;
+        }
+        let Some(url) = normalize_bookmark_url(&bookmark.url) else {
+            continue;
+        };
+        if !seen.insert(url.clone()) {
+            continue;
+        }
+        let title = sanitize_bookmark_title(&bookmark.title, &url);
+        local.push(Bookmark { title, url });
+        added += 1;
+    }
+    added
+}
+
+// ---------------------------------------------------------------------------
+// HTTP server
+// ---------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct SyncHttpReply {
+    pub status: u16,
+    pub body: String,
+}
+
+impl SyncHttpReply {
+    pub fn json(status: u16, value: &Value) -> Self {
+        Self {
+            status,
+            body: serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string()),
+        }
+    }
+
+    pub fn error(status: u16, code: &str, message: &str) -> Self {
+        Self::json(
+            status,
+            &json!({ "ok": false, "code": code, "error": message }),
+        )
+    }
+}
+
+/// A validated request forwarded to the UI thread, which owns the settings
+/// (pairing code + paired device tokens) and the bookmarks/history stores.
+pub struct PendingRequest {
+    pub method: String,
+    pub path: String,
+    /// Bearer token / pairing header extracted from the request, if any.
+    pub auth: String,
+    pub body: String,
+    pub reply: SyncSender<SyncHttpReply>,
+}
+
+static SYNC_INBOX: OnceLock<Mutex<Vec<PendingRequest>>> = OnceLock::new();
+
+fn inbox() -> &'static Mutex<Vec<PendingRequest>> {
+    SYNC_INBOX.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Called on the UI thread from `drain_web_events`.
+pub fn take_pending_requests() -> Vec<PendingRequest> {
+    inbox()
+        .lock()
+        .map(|mut queue| std::mem::take(&mut *queue))
+        .unwrap_or_default()
+}
+
+/// Running sync listener. Dropping it stops and joins the worker thread.
+pub struct SyncServer {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl SyncServer {
+    pub fn spawn(hwnd: HWND, port: u16, version: String) -> std::io::Result<Self> {
+        let listener = TcpListener::bind(("0.0.0.0", port))?;
+        listener.set_nonblocking(true)?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop.clone();
+        let device_name = default_device_name();
+        // HWND wraps a raw pointer and is not `Send`; carry the handle value
+        // and rebuild it inside the worker. PostMessageW is thread-safe.
+        let hwnd_addr = hwnd.0 as usize;
+        let thread = thread::Builder::new()
+            .name("gloam-sync".to_string())
+            .spawn(move || {
+                let hwnd = HWND(hwnd_addr as *mut std::ffi::c_void);
+                server_loop(listener, hwnd, &device_name, &version, &thread_stop);
+            })?;
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for SyncServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn server_loop(
+    listener: TcpListener,
+    hwnd: HWND,
+    device_name: &str,
+    version: &str,
+    stop: &Arc<AtomicBool>,
+) {
+    while !stop.load(Ordering::Relaxed) {
+        match listener.accept() {
+            Ok((stream, _addr)) => {
+                handle_connection(stream, hwnd, device_name, version, stop);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(25));
+            }
+            Err(_) => {
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct HttpError {
+    status: u16,
+    code: &'static str,
+    message: &'static str,
+}
+
+impl HttpError {
+    fn new(status: u16, code: &'static str, message: &'static str) -> Self {
+        Self {
+            status,
+            code,
+            message,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct HttpRequest {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl HttpRequest {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// Extract a device token from `X-Gloam-Device-Token`, `X-Gloam-Pairing`
+    /// or `Authorization: Bearer ...`.
+    fn auth_token(&self) -> String {
+        if let Some(value) = self.header("x-gloam-device-token") {
+            return value.trim().to_string();
+        }
+        if let Some(value) = self.header("x-gloam-pairing") {
+            return value.trim().to_string();
+        }
+        if let Some(value) = self.header("authorization") {
+            let trimmed = value.trim();
+            if trimmed.len() >= 7 && trimmed[..7].eq_ignore_ascii_case("bearer ") {
+                return trimmed[7..].trim().to_string();
+            }
+            return trimmed.to_string();
+        }
+        String::new()
+    }
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|window| window == b"\r\n\r\n")
+}
+
+fn read_request(stream: &mut TcpStream) -> Result<HttpRequest, HttpError> {
+    let mut buf = Vec::with_capacity(4096);
+    let mut chunk = [0u8; 4096];
+    let head_end = loop {
+        if let Some(pos) = find_header_end(&buf) {
+            break pos;
+        }
+        if buf.len() > MAX_HEADER_BYTES {
+            return Err(HttpError::new(431, "headers_too_large", "Request headers are too large"));
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) => return Err(HttpError::new(400, "bad_request", "Incomplete request")),
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Err(HttpError::new(408, "timeout", "Request timed out"));
+            }
+            Err(_) => return Err(HttpError::new(400, "bad_request", "Could not read request")),
+        }
+    };
+
+    let head = String::from_utf8_lossy(&buf[..head_end]);
+    let mut lines = head.split("\r\n");
+    let request_line = lines
+        .next()
+        .ok_or_else(|| HttpError::new(400, "bad_request", "Missing request line"))?;
+    let mut parts = request_line.split_whitespace();
+    let method = parts
+        .next()
+        .ok_or_else(|| HttpError::new(400, "bad_request", "Missing HTTP method"))?
+        .to_ascii_uppercase();
+    let target = parts
+        .next()
+        .ok_or_else(|| HttpError::new(400, "bad_request", "Missing request target"))?;
+    let path = target.split(['?', '#']).next().unwrap_or("/").to_string();
+    if !path.starts_with('/') {
+        return Err(HttpError::new(400, "bad_request", "Unsupported request target"));
+    }
+
+    let mut headers = Vec::new();
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let Some((name, value)) = line.split_once(':') else {
+            return Err(HttpError::new(400, "bad_request", "Malformed header"));
+        };
+        headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
+    }
+
+    let content_length = match headers.iter().find(|(key, _)| key == "content-length") {
+        Some((_, value)) => value
+            .parse::<usize>()
+            .map_err(|_| HttpError::new(400, "bad_request", "Invalid Content-Length"))?,
+        None => 0,
+    };
+    if content_length > MAX_BODY_BYTES {
+        return Err(HttpError::new(413, "too_large", "Request body is too large"));
+    }
+
+    let mut body = buf[head_end + 4..].to_vec();
+    if body.len() > content_length {
+        body.truncate(content_length);
+    }
+    while body.len() < content_length {
+        let remaining = content_length - body.len();
+        let mut temp = vec![0u8; remaining.min(8192)];
+        match stream.read(&mut temp) {
+            Ok(0) => return Err(HttpError::new(400, "bad_request", "Incomplete request body")),
+            Ok(n) => body.extend_from_slice(&temp[..n]),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Err(HttpError::new(408, "timeout", "Request body timed out"));
+            }
+            Err(_) => return Err(HttpError::new(400, "bad_request", "Could not read body")),
+        }
+    }
+
+    Ok(HttpRequest {
+        method,
+        path,
+        headers,
+        body,
+    })
+}
+
+fn handle_connection(
+    mut stream: TcpStream,
+    hwnd: HWND,
+    device_name: &str,
+    version: &str,
+    stop: &Arc<AtomicBool>,
+) {
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1200)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    let reply = match read_request(&mut stream) {
+        Ok(request) => route_request(request, hwnd, device_name, version, stop),
+        Err(err) => SyncHttpReply::error(err.status, err.code, err.message),
+    };
+    write_reply(&mut stream, &reply);
+}
+
+fn route_request(
+    req: HttpRequest,
+    hwnd: HWND,
+    device_name: &str,
+    version: &str,
+    stop: &Arc<AtomicBool>,
+) -> SyncHttpReply {
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/api/v1/ping") => {
+            return SyncHttpReply::json(
+                200,
+                &json!({
+                    "ok": true,
+                    "app": "Gloam",
+                    "protocol": SYNC_PROTOCOL,
+                    "version": version,
+                    "deviceName": device_name,
+                    "serverTime": history::now_unix(),
+                }),
+            );
+        }
+        ("POST", "/api/v1/pair") | ("GET", "/api/v1/snapshot") | ("POST", "/api/v1/sync") => {}
+        (_, "/api/v1/pair") | (_, "/api/v1/snapshot") | (_, "/api/v1/sync") => {
+            return SyncHttpReply::error(405, "method_not_allowed", "Method not allowed");
+        }
+        _ => return SyncHttpReply::error(404, "not_found", "Unknown sync endpoint"),
+    }
+
+    let auth = req.auth_token();
+    let body = if req.method == "POST" {
+        match String::from_utf8(req.body) {
+            Ok(text) => text,
+            Err(_) => return SyncHttpReply::error(400, "bad_request", "Body must be UTF-8 JSON"),
+        }
+    } else {
+        String::new()
+    };
+    forward_to_ui(hwnd, &req.method, &req.path, auth, body, stop)
+}
+
+fn forward_to_ui(
+    hwnd: HWND,
+    method: &str,
+    path: &str,
+    auth: String,
+    body: String,
+    stop: &Arc<AtomicBool>,
+) -> SyncHttpReply {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let Ok(mut queue) = inbox().lock() else {
+        return SyncHttpReply::error(500, "internal", "Sync queue is unavailable");
+    };
+    queue.push(PendingRequest {
+        method: method.to_string(),
+        path: path.to_string(),
+        auth,
+        body,
+        reply: tx,
+    });
+    drop(queue);
+
+    if unsafe { PostMessageW(Some(hwnd), WM_GLOAM_EVENT, WPARAM(0), LPARAM(0)) }.is_err() {
+        return SyncHttpReply::error(503, "unavailable", "Gloam is closing");
+    }
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return SyncHttpReply::error(503, "stopping", "Sync server is stopping");
+        }
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(reply) => return reply,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if Instant::now() >= deadline {
+                    return SyncHttpReply::error(504, "timeout", "Gloam did not answer in time");
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return SyncHttpReply::error(500, "internal", "Sync request was dropped");
+            }
+        }
+    }
+}
+
+fn reason_phrase(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        413 => "Payload Too Large",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        _ => "Error",
+    }
+}
+
+fn write_reply(stream: &mut TcpStream, reply: &SyncHttpReply) {
+    let head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+        reply.status,
+        reason_phrase(reply.status),
+        reply.body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(reply.body.as_bytes());
+    let _ = stream.flush();
+}
+
+// ---------------------------------------------------------------------------
+// Pairing + authentication (runs on the UI thread)
+// ---------------------------------------------------------------------------
+
+fn device_index_for_token(settings: &Settings, provided: &str) -> Option<usize> {
+    if normalize_token(provided).len() != DEVICE_TOKEN_LEN {
+        return None;
+    }
+    settings
+        .sync_paired_devices
+        .iter()
+        .position(|device| device_token_matches(&device.token, provided))
+}
+
+/// One-time pairing: validate the code from Settings, register the Android
+/// device, issue its long-lived token and consume the pairing code so it can
+/// never be used again. Returns the JSON response or an HTTP error tuple.
+pub fn pair_device(
+    request: &PairRequest,
+    settings: &mut Settings,
+    version: &str,
+) -> Result<Value, (u16, &'static str, String)> {
+    if request.protocol != 0 && request.protocol != SYNC_PROTOCOL {
+        return Err((
+            400,
+            "unsupported_protocol",
+            format!("Unsupported sync protocol {} (expected {})", request.protocol, SYNC_PROTOCOL),
+        ));
+    }
+    if settings.sync_token.len() != TOKEN_LEN || !token_matches(&settings.sync_token, &request.code) {
+        return Err((
+            401,
+            "invalid_pairing_code",
+            "Pairing code is incorrect or has already been used. Generate a new code in Gloam on Windows."
+                .to_string(),
+        ));
+    }
+    let device_id = clean_device_id(&request.device_id);
+    if device_id.is_empty() {
+        return Err((400, "missing_device_id", "deviceId is required".to_string()));
+    }
+    let device_name = if request.device_name.trim().is_empty() {
+        "Android device".to_string()
+    } else {
+        clean_device_name(&request.device_name)
+    };
+    let already_paired = settings.sync_paired_devices.iter().any(|d| d.id == device_id);
+    if !already_paired && settings.sync_paired_devices.len() >= MAX_PAIRED_DEVICES {
+        return Err((
+            409,
+            "too_many_devices",
+            format!("Pairing limit reached ({MAX_PAIRED_DEVICES}). Forget devices in Gloam Settings first."),
+        ));
+    }
+    let token = generate_device_token();
+    let now = history::now_unix();
+    settings.sync_paired_devices.retain(|d| d.id != device_id);
+    settings.sync_paired_devices.push(PairedDevice {
+        id: device_id.clone(),
+        name: device_name.clone(),
+        token: token.clone(),
+        paired_at: now,
+        last_sync_at: 0,
+    });
+    // Consume the one-time code.
+    settings.sync_token.clear();
+    Ok(json!({
+        "ok": true,
+        "paired": true,
+        "protocol": SYNC_PROTOCOL,
+        "app": "Gloam",
+        "version": version,
+        "deviceId": device_id,
+        "deviceName": device_name,
+        "serverName": settings.sync_device_name,
+        "deviceToken": token,
+        "pairedAt": now,
+        "serverTime": now,
+    }))
+}
+
+fn auth_error() -> (u16, &'static str, String) {
+    (
+        401,
+        "not_paired",
+        "This device is not paired. Pair once with the code shown in Gloam on Windows, or generate a new code if needed."
+            .to_string(),
+    )
+}
+
+/// Build the response for `GET /api/v1/snapshot`. Marks the paired device's
+/// last-sync timestamp when `touch` is true.
+pub fn snapshot_response(
+    auth: &str,
+    settings: &mut Settings,
+    history: &History,
+    version: &str,
+    touch: bool,
+) -> Result<Value, (u16, &'static str, String)> {
+    let Some(index) = device_index_for_token(settings, auth) else {
+        return Err(auth_error());
+    };
+    let now = history::now_unix();
+    if touch {
+        settings.sync_paired_devices[index].last_sync_at = now;
+    }
+    Ok(json!({
+        "ok": true,
+        "protocol": SYNC_PROTOCOL,
+        "app": "Gloam",
+        "version": version,
+        "deviceName": settings.sync_device_name,
+        "serverTime": now,
+        "bookmarks": settings.bookmarks,
+        "history": history.entries(),
+        "historyTotal": history.len(),
+    }))
+}
+
+/// Authenticate a paired device and merge a `/api/v1/sync` payload into the
+/// local bookmarks and history. Returns the merged snapshot plus counts.
+pub fn sync_response(
+    auth: &str,
+    payload: &SyncPayload,
+    settings: &mut Settings,
+    history: &mut History,
+    version: &str,
+) -> Result<Value, (u16, &'static str, String)> {
+    let Some(index) = device_index_for_token(settings, auth) else {
+        return Err(auth_error());
+    };
+    if payload.protocol != 0 && payload.protocol != SYNC_PROTOCOL {
+        return Err((
+            400,
+            "unsupported_protocol",
+            format!("Unsupported sync protocol {} (expected {})", payload.protocol, SYNC_PROTOCOL),
+        ));
+    }
+    if payload.bookmarks.len() > MAX_INCOMING_BOOKMARKS {
+        return Err((
+            400,
+            "too_many_bookmarks",
+            format!("At most {MAX_INCOMING_BOOKMARKS} bookmarks per sync"),
+        ));
+    }
+    if payload.history.len() > MAX_INCOMING_HISTORY {
+        return Err((
+            400,
+            "too_much_history",
+            format!("At most {MAX_INCOMING_HISTORY} history entries per sync"),
+        ));
+    }
+    // Capture the authenticated device before normalize() runs so cleanup
+    // cannot shift list indexes; the token itself is never logged or echoed.
+    let device_id = settings.sync_paired_devices[index].id.clone();
+    let stored_name = settings.sync_paired_devices[index].name.clone();
+    let added_bookmarks = merge_bookmarks(&mut settings.bookmarks, &payload.bookmarks);
+    settings.normalize();
+    let added_history = history.merge_entries(&payload.history);
+    let now = history::now_unix();
+    let device_name = if stored_name.trim().is_empty() {
+        if payload.device_name.trim().is_empty() {
+            "Android device".to_string()
+        } else {
+            clean_device_name(&payload.device_name)
+        }
+    } else {
+        stored_name
+    };
+    if let Some(device) = settings.sync_paired_devices.iter_mut().find(|d| d.id == device_id) {
+        device.last_sync_at = now;
+    }
+    settings.sync_last_device = device_name.clone();
+    settings.sync_last_at = now;
+    settings.sync_last_bookmarks = added_bookmarks.min(u32::MAX as usize) as u32;
+    settings.sync_last_history = added_history.min(u32::MAX as usize) as u32;
+    Ok(json!({
+        "ok": true,
+        "paired": true,
+        "protocol": SYNC_PROTOCOL,
+        "app": "Gloam",
+        "version": version,
+        "deviceName": settings.sync_device_name,
+        "serverTime": now,
+        "received": {
+            "bookmarks": payload.bookmarks.len(),
+            "history": payload.history.len(),
+            "device": device_name,
+        },
+        "added": {
+            "bookmarks": added_bookmarks,
+            "history": added_history,
+        },
+        "bookmarks": settings.bookmarks,
+        "history": history.entries(),
+        "historyTotal": history.len(),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokens_format_and_match_case_insensitively() {
+        let token = generate_token();
+        assert_eq!(token.len(), TOKEN_LEN);
+        assert!(token.chars().all(|c| TOKEN_ALPHABET.contains(&(c as u8))));
+        let display = format_token(&token);
+        assert_eq!(display.len(), 14);
+        assert!(token_matches(&token, &display));
+        assert!(token_matches(&display, &token.to_lowercase()));
+        assert!(!token_matches(&token, "AAAA-BBBB-CCCC"));
+        assert!(!token_matches(&token, ""));
+        assert_eq!(format_token("bad"), "BAD");
+
+        let device = generate_device_token();
+        assert_eq!(device.len(), DEVICE_TOKEN_LEN);
+        assert!(device_token_matches(&device, &device.to_lowercase()));
+        assert!(!device_token_matches(&device, &token));
+    }
+
+    #[test]
+    fn generated_tokens_do_not_repeat() {
+        let first = generate_token();
+        let second = generate_token();
+        assert_ne!(first, second);
+        let device_a = generate_device_token();
+        let device_b = generate_device_token();
+        assert_ne!(device_a, device_b);
+    }
+
+    #[test]
+    fn merge_bookmarks_dedupes_normalizes_and_caps() {
+        let mut local = vec![Bookmark {
+            title: "ArchDaily".into(),
+            url: "https://www.archdaily.com/".into(),
+        }];
+        let incoming = vec![
+            Bookmark {
+                title: "Duplicate".into(),
+                url: "https://www.archdaily.com".into(),
+            },
+            Bookmark {
+                title: "Dezeen".into(),
+                url: "dezeen.com".into(),
+            },
+            Bookmark {
+                title: "Bad".into(),
+                url: "javascript:alert(1)".into(),
+            },
+            Bookmark {
+                title: "".into(),
+                url: "https://example.com/".into(),
+            },
+        ];
+        let added = merge_bookmarks(&mut local, &incoming);
+        assert_eq!(added, 2);
+        assert_eq!(local.len(), 3);
+        assert_eq!(local[1].url, "https://dezeen.com/");
+        assert_eq!(local[2].title, "example.com");
+
+        let many: Vec<Bookmark> = (0..100)
+            .map(|i| Bookmark {
+                title: format!("Site {i}"),
+                url: format!("https://site{i}.example/"),
+            })
+            .collect();
+        merge_bookmarks(&mut local, &many);
+        assert_eq!(local.len(), MAX_BOOKMARKS);
+    }
+
+    fn enabled_settings() -> Settings {
+        let mut settings = Settings::default();
+        settings.normalize();
+        settings.sync_enabled = true;
+        settings.sync_token = generate_token();
+        settings
+    }
+
+    #[test]
+    fn pairing_is_one_time_and_returns_reusable_device_token() {
+        let mut settings = enabled_settings();
+        let code = settings.sync_token.clone();
+        let request = PairRequest {
+            protocol: 1,
+            code: format_token(&code),
+            device_id: "phone-1".into(),
+            device_name: "Pixel 8".into(),
+        };
+        let response = pair_device(&request, &mut settings, "1.1.0").unwrap();
+        assert_eq!(response["ok"], true);
+        assert_eq!(response["paired"], true);
+        assert_eq!(response["serverName"], settings.sync_device_name);
+        let device_token = response["deviceToken"].as_str().unwrap().to_string();
+        assert_eq!(device_token.len(), DEVICE_TOKEN_LEN);
+        assert!(settings.sync_token.is_empty(), "pairing code must be consumed");
+        assert_eq!(settings.sync_paired_devices.len(), 1);
+        assert_eq!(settings.sync_paired_devices[0].name, "Pixel 8");
+
+        // Reusing the same one-time code fails.
+        let second = pair_device(&request, &mut settings, "1.1.0");
+        assert_eq!(second.unwrap_err().1, "invalid_pairing_code");
+
+        // The device token works for snapshot and sync without any pairing code.
+        let snapshot = snapshot_response(&device_token, &mut settings, &History::new(10), "1.1.0", true).unwrap();
+        assert_eq!(snapshot["ok"], true);
+        assert!(!settings.sync_token.is_empty() || settings.sync_paired_devices[0].last_sync_at > 0);
+        assert!(snapshot_response("WRONG", &mut settings, &History::new(10), "1.1.0", false).is_err());
+    }
+
+    #[test]
+    fn re_pairing_same_device_rotates_token_and_new_code_works_for_other_device() {
+        let mut settings = enabled_settings();
+        let first = PairRequest {
+            protocol: 1,
+            code: settings.sync_token.clone(),
+            device_id: "phone-1".into(),
+            device_name: "Phone One".into(),
+        };
+        let old_token = pair_device(&first, &mut settings, "1.1.0").unwrap()["deviceToken"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Generate a new one-time code for a second device.
+        settings.sync_token = generate_token();
+        let second = PairRequest {
+            protocol: 1,
+            code: settings.sync_token.clone(),
+            device_id: "phone-2".into(),
+            device_name: "Phone Two".into(),
+        };
+        pair_device(&second, &mut settings, "1.1.0").unwrap();
+        assert_eq!(settings.sync_paired_devices.len(), 2);
+
+        // Re-pair phone one with another fresh code; old token must stop working.
+        settings.sync_token = generate_token();
+        let again = PairRequest {
+            protocol: 1,
+            code: settings.sync_token.clone(),
+            device_id: "phone-1".into(),
+            device_name: "Phone One Renamed".into(),
+        };
+        let new_token = pair_device(&again, &mut settings, "1.1.0").unwrap()["deviceToken"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_ne!(old_token, new_token);
+        assert_eq!(settings.sync_paired_devices.len(), 2);
+        assert!(snapshot_response(&old_token, &mut settings, &History::new(10), "1.1.0", false).is_err());
+        assert!(snapshot_response(&new_token, &mut settings, &History::new(10), "1.1.0", false).is_ok());
+    }
+
+    #[test]
+    fn wrong_or_expired_pairing_code_is_rejected() {
+        let mut settings = enabled_settings();
+        let saved = settings.sync_token.clone();
+        let bad = PairRequest {
+            protocol: 1,
+            code: "AAAA-BBBB-CCCC".into(),
+            device_id: "phone-1".into(),
+            device_name: "Pixel".into(),
+        };
+        assert_eq!(pair_device(&bad, &mut settings, "1.1.0").unwrap_err().1, "invalid_pairing_code");
+        assert_eq!(settings.sync_token, saved);
+        assert!(settings.sync_paired_devices.is_empty());
+
+        settings.sync_token.clear();
+        let mut request = bad;
+        request.code = saved;
+        assert_eq!(pair_device(&request, &mut settings, "1.1.0").unwrap_err().1, "invalid_pairing_code");
+    }
+
+    #[test]
+    fn sync_merges_history_and_bookmarks_for_paired_device() {
+        let mut settings = enabled_settings();
+        let pair = PairRequest {
+            protocol: 1,
+            code: settings.sync_token.clone(),
+            device_id: "phone-1".into(),
+            device_name: "Pixel 8".into(),
+        };
+        let token = pair_device(&pair, &mut settings, "1.1.0").unwrap()["deviceToken"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let mut history = History::new(10);
+        history.record("https://local.example/", "Local", 100);
+        let payload = SyncPayload {
+            protocol: 1,
+            device_id: "phone-1".into(),
+            device_name: "Pixel 8".into(),
+            sent_at: 1,
+            bookmarks: vec![Bookmark {
+                title: "Phone Bookmark".into(),
+                url: "https://phone.example/".into(),
+            }],
+            history: vec![
+                HistoryEntry {
+                    url: "https://phone.example/page".into(),
+                    title: "Phone page".into(),
+                    visited_at: 200,
+                },
+                HistoryEntry {
+                    url: "https://local.example/".into(),
+                    title: "Local newer".into(),
+                    visited_at: 300,
+                },
+                HistoryEntry {
+                    url: "javascript:alert(1)".into(),
+                    title: "Bad".into(),
+                    visited_at: 400,
+                },
+            ],
+        };
+        let value = sync_response(&token, &payload, &mut settings, &mut history, "1.1.0").unwrap();
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["added"]["bookmarks"], 1);
+        assert_eq!(value["added"]["history"], 1);
+        assert_eq!(settings.sync_last_device, "Pixel 8");
+        assert_eq!(settings.sync_last_bookmarks, 1);
+        assert_eq!(settings.sync_last_history, 1);
+        assert!(settings.sync_paired_devices[0].last_sync_at > 0);
+        assert_eq!(history.len(), 2);
+        assert_eq!(history.entries()[0].url, "https://local.example/");
+        assert_eq!(history.entries()[0].title, "Local newer");
+        assert!(settings.bookmarks.iter().any(|b| b.url == "https://phone.example/"));
+        assert!(settings.sync_enabled);
+
+        // Unpaired token cannot sync.
+        let err = sync_response("NOPE", &payload, &mut settings, &mut history, "1.1.0").unwrap_err();
+        assert_eq!(err.1, "not_paired");
+    }
+
+    #[test]
+    fn sync_rejects_wrong_protocol_and_oversized_lists() {
+        let mut settings = enabled_settings();
+        let pair = PairRequest {
+            protocol: 1,
+            code: settings.sync_token.clone(),
+            device_id: "phone-1".into(),
+            device_name: "Pixel".into(),
+        };
+        let token = pair_device(&pair, &mut settings, "1.1.0").unwrap()["deviceToken"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let mut history = History::new(10);
+        let bad_protocol = SyncPayload {
+            protocol: 2,
+            ..SyncPayload::default()
+        };
+        assert!(sync_response(&token, &bad_protocol, &mut settings, &mut history, "1.1.0").is_err());
+
+        let too_many = SyncPayload {
+            protocol: 1,
+            bookmarks: vec![
+                Bookmark {
+                    title: "x".into(),
+                    url: "https://x.example/".into(),
+                };
+                MAX_INCOMING_BOOKMARKS + 1
+            ],
+            ..SyncPayload::default()
+        };
+        assert!(sync_response(&token, &too_many, &mut settings, &mut history, "1.1.0").is_err());
+    }
+}

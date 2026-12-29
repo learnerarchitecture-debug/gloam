@@ -1,0 +1,30 @@
+# Gloam recipe example — v1.0
+# Finance/health sites open privately with aggressive shields.
+# Developed by Ayush Gupta
+
+id = "finance-auto-private"
+name = "Finance auto-private"
+description = "Open banking/health domains in a private tab with aggressive shields."
+version = 1
+enabled = true
+priority = 20
+capabilities = ["manage_tabs", "site_settings_write", "notifications"]
+
+[[triggers]]
+kind = "site_match"
+pattern = "*.bank.example"
+
+[[triggers]]
+kind = "site_match"
+pattern = "*.health.example"
+
+[[actions]]
+kind = "open_private"
+
+[[actions]]
+kind = "set_shields"
+level = "aggressive"
+
+[[actions]]
+kind = "notify"
+message = "Opened privately — finance/health site."

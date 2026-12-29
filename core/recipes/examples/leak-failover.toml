@@ -1,0 +1,24 @@
+# Gloam recipe example — v1.1
+# Rollback the location profile when a leak test fails.
+# Developed by Ayush Gupta
+
+id = "leak-failover"
+name = "Location leak failover"
+description = "If a leak test fails, roll back the location profile and re-verify."
+version = 1
+enabled = true
+priority = 80
+capabilities = ["tunnel_control", "location_control", "notifications"]
+
+[[triggers]]
+kind = "leak_test_failed"
+
+[[actions]]
+kind = "rollback_location"
+
+[[actions]]
+kind = "run_leak_test"
+
+[[actions]]
+kind = "notify"
+message = "Location rolled back after failed leak test."

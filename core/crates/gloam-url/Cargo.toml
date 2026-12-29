@@ -1,0 +1,14 @@
+[package]
+name = "gloam-url"
+description = "Gloam URL cleaner and omnibox input resolver (direct URLs, search engines, architecture bangs) with C ABI for the Windows shell. Developed by Ayush Gupta."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+name = "gloam_url"
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+url = "=2.5.4"
