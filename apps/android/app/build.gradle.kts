@@ -42,3 +42,10 @@ android {
         }
     }
 }
+
+dependencies {
+    // Only official AndroidX dependency: FileProvider hands a downloaded app
+    // package to the system installer via a content:// URI (file:// URIs are
+    // blocked on Android 7+). Everything else is platform-only.
+    implementation("androidx.core:core:1.13.1")
+}

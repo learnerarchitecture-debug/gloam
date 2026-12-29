@@ -4,8 +4,10 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
@@ -29,7 +31,9 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import java.io.ByteArrayInputStream
+import java.io.File
 
 /**
  * Gloam for Android — the quiet browser. Built for architecture.
@@ -116,6 +120,8 @@ class MainActivity : Activity() {
             addTab(startUrl = intentUrl)
         }
         if (!intentUrl.isNullOrBlank()) loadInActiveTab(intentUrl)
+
+        maybeCheckForUpdates()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -713,6 +719,13 @@ class MainActivity : Activity() {
             setPadding(0, 24, 0, 0)
         }
         layout.addView(shields)
+        val autoUpdate = android.widget.Switch(this).apply {
+            text = getString(R.string.update_settings_auto)
+            isChecked = prefs.autoCheckUpdates
+            setTextColor(Color.parseColor("#E8EDF3"))
+            setPadding(0, 16, 0, 0)
+        }
+        layout.addView(autoUpdate)
 
         AlertDialog.Builder(this)
             .setTitle(R.string.settings)
@@ -720,6 +733,7 @@ class MainActivity : Activity() {
             .setPositiveButton(android.R.string.ok) { _, _ ->
                 prefs.homePage = home.text.toString()
                 prefs.shieldsEnabled = shields.isChecked
+                prefs.autoCheckUpdates = autoUpdate.isChecked
                 val sel = engineGroup.checkedRadioButtonId
                 if (sel >= 0) prefs.searchEngine = engineValues[sel]
                 toast("Settings saved")
@@ -734,6 +748,148 @@ class MainActivity : Activity() {
             .setMessage(getString(R.string.about_body) + "\n\n" + getString(R.string.credit) + " · © 2026")
             .setPositiveButton(android.R.string.ok, null)
             .show()
+    }
+
+    // --------------------------------------------------------------- updates
+    // The update source is a built-in constant in UpdateClient; nothing about
+    // it (host, repository, URL) is shown or linked in the UI.
+
+    private fun currentVersionName(): String =
+        runCatching { packageManager.getPackageInfo(packageName, 0).versionName ?: "0.0.0" }
+            .getOrDefault("0.0.0")
+
+    private fun maybeCheckForUpdates() {
+        if (!prefs.autoCheckUpdates) return
+        checkForUpdates(silent = true)
+    }
+
+    private fun checkForUpdates(silent: Boolean) {
+        val current = currentVersionName()
+        Thread {
+            val result = try {
+                UpdateClient.check(current)
+            } catch (_: UpdateClient.UpdateException) {
+                null
+            }
+            runOnUiThread {
+                when {
+                    result == null -> if (!silent) toast("Could not check for updates right now.")
+                    result.available && result.tag.isNotBlank() &&
+                        result.tag != prefs.dismissedUpdateTag -> showUpdatePrompt(result)
+                    !silent -> toast("Gloam is up to date.")
+                }
+            }
+        }.start()
+    }
+
+    private fun showUpdatePrompt(info: UpdateClient.UpdateInfo) {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 32, 48, 8)
+        }
+        container.addView(TextView(this).apply {
+            text = getString(R.string.update_message, info.version)
+            setTextColor(Color.parseColor("#E8EDF3"))
+            textSize = 14f
+        })
+        val notes = info.notes.trim()
+        if (notes.isNotBlank()) {
+            container.addView(TextView(this).apply {
+                text = getString(R.string.update_whats_new)
+                setTextColor(Color.parseColor("#7D8A99"))
+                textSize = 11f
+                setPadding(0, 20, 0, 4)
+            })
+            container.addView(TextView(this).apply {
+                text = notes
+                setTextColor(Color.parseColor("#A9B6C5"))
+                textSize = 13f
+            })
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.update_available)
+            .setView(ScrollView(this).apply { addView(container) })
+            .setPositiveButton(R.string.update_now) { _, _ -> downloadAndInstall(info) }
+            .setNegativeButton(R.string.update_later) { _, _ -> prefs.dismissedUpdateTag = info.tag }
+            .show()
+    }
+
+    private fun downloadAndInstall(info: UpdateClient.UpdateInfo) {
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(48, 16, 48, 8) }
+        }
+        val label = TextView(this).apply {
+            text = getString(R.string.update_downloading, 0)
+            setTextColor(Color.parseColor("#A9B6C5"))
+            textSize = 13f
+            setPadding(48, 24, 48, 0)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.update_available)
+            .setView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(label)
+                addView(progressBar)
+            })
+            .setCancelable(false)
+            .setNegativeButton(R.string.update_cancel) { d, _ ->
+                cancelled.set(true)
+                d.dismiss()
+            }
+            .show()
+
+        val safeName = info.apkName.ifBlank { "Gloam-update.apk" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val dest = File(filesDir, "updates/$safeName")
+        Thread {
+            try {
+                val file = UpdateClient.downloadApk(info.apkUrl, dest, info.apkSize, { pct ->
+                    runOnUiThread {
+                        progressBar.progress = pct
+                        label.text = getString(R.string.update_downloading, pct)
+                    }
+                }) { cancelled.get() }
+                runOnUiThread {
+                    dialog.dismiss()
+                    installApk(file)
+                }
+            } catch (e: UpdateClient.UpdateException) {
+                runOnUiThread {
+                    dialog.dismiss()
+                    if (e.message != "cancelled") toast(e.message ?: "Update failed.")
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    dialog.dismiss()
+                    toast("Update failed.")
+                }
+            }
+        }.start()
+    }
+
+    private fun installApk(file: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !packageManager.canRequestPackageInstalls()
+        ) {
+            toast(getString(R.string.update_allow_install))
+            val intent = Intent(
+                android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName")
+            )
+            runCatching { startActivity(intent) }
+            return
+        }
+        val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { startActivity(intent) }
+            .onFailure { toast("Could not open the installer.") }
     }
 
     // ----------------------------------------------------------------- utils

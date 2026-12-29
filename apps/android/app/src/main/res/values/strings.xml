@@ -45,4 +45,17 @@
 
     <!-- About -->
     <string name="about_body">Gloam is a privacy-first, ad-free browser built for architecture, developed by Ayush Gupta (© 2026). This Android build runs on the system WebView with local-network sync to Gloam on Windows. No account, no cloud, no telemetry.</string>
+
+    <!-- Updates (the source is never shown or linked) -->
+    <string name="update_available">Update available</string>
+    <string name="update_message">A new version of Gloam (%1$s) is ready.</string>
+    <string name="update_whats_new">What’s new</string>
+    <string name="update_now">Update</string>
+    <string name="update_later">Later</string>
+    <string name="update_downloading">Downloading update… %1$d%%</string>
+    <string name="update_installing">Opening the installer…</string>
+    <string name="update_cancel">Cancel</string>
+    <string name="update_allow_install">To finish, allow Gloam to install updates, then tap Update again.</string>
+    <string name="update_settings_auto">Check for updates automatically</string>
+    <string name="update_settings_auto_desc">Looks for a newer version when Gloam starts. You can update from the prompt.</string>
 </resources>

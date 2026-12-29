@@ -80,6 +80,16 @@ class Prefs private constructor(context: Context) {
         get() = sp.getBoolean(KEY_SHIELDS, true)
         set(value) = sp.edit().putBoolean(KEY_SHIELDS, value).apply()
 
+    /** Whether Gloam checks for a newer version when it starts. */
+    var autoCheckUpdates: Boolean
+        get() = sp.getBoolean(KEY_AUTO_UPDATE, true)
+        set(value) = sp.edit().putBoolean(KEY_AUTO_UPDATE, value).apply()
+
+    /** Release tag the user chose to dismiss ("Later"); a newer tag re-prompts. */
+    var dismissedUpdateTag: String
+        get() = sp.getString(KEY_DISMISSED_UPDATE, "") ?: ""
+        set(value) = sp.edit().putString(KEY_DISMISSED_UPDATE, value).apply()
+
     val isPaired: Boolean get() = deviceToken.length == DEVICE_TOKEN_LEN && serverHost.isNotBlank()
 
     fun clearPairing() {
@@ -108,6 +118,8 @@ class Prefs private constructor(context: Context) {
         private const val KEY_HOME = "home_page"
         private const val KEY_SEARCH = "search_engine"
         private const val KEY_SHIELDS = "shields_enabled"
+        private const val KEY_AUTO_UPDATE = "auto_check_updates"
+        private const val KEY_DISMISSED_UPDATE = "dismissed_update_tag"
 
         @Volatile
         private var instance: Prefs? = null
