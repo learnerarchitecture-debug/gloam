@@ -1,57 +1,151 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Gloam browser chrome: toolbar, tab strip, content surface, progress bar.
+     Developed by Ayush Gupta · © 2026 Ayush Gupta -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/gloam_bg"
-    android:gravity="center"
-    android:orientation="vertical"
-    android:padding="32dp">
+    android:orientation="vertical">
 
-    <ImageView
-        android:layout_width="128dp"
-        android:layout_height="128dp"
-        android:contentDescription="@string/app_name"
-        android:src="@drawable/gloam_mark" />
-
-    <TextView
-        android:layout_width="wrap_content"
+    <!-- Omnibox row -->
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="24dp"
-        android:fontFamily="sans-serif-medium"
-        android:letterSpacing="-0.03"
-        android:text="@string/app_name"
-        android:textColor="@color/gloam_text"
-        android:textSize="44sp"
-        android:textStyle="bold" />
+        android:background="@color/gloam_surface"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp">
 
+        <Button
+            android:id="@+id/btn_back"
+            style="?android:attr/buttonStyleSmall"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/back"
+            android:minWidth="0dp"
+            android:text="◀"
+            android:textColor="@color/gloam_text_secondary"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btn_forward"
+            style="?android:attr/buttonStyleSmall"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/forward"
+            android:minWidth="0dp"
+            android:text="▶"
+            android:textColor="@color/gloam_text_secondary"
+            android:textSize="15sp" />
+
+        <EditText
+            android:id="@+id/omnibox"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="6dp"
+            android:layout_marginEnd="6dp"
+            android:layout_weight="1"
+            android:background="@drawable/gloam_field"
+            android:hint="@string/omnibox_hint"
+            android:importantForAutofill="no"
+            android:inputType="textUri"
+            android:imeOptions="actionGo"
+            android:maxLines="1"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:singleLine="true"
+            android:textColor="@color/gloam_text"
+            android:textColorHint="@color/gloam_text_muted"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/btn_reload"
+            style="?android:attr/buttonStyleSmall"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/reload"
+            android:minWidth="0dp"
+            android:text="⟳"
+            android:textColor="@color/gloam_text_secondary"
+            android:textSize="17sp" />
+
+        <Button
+            android:id="@+id/btn_tabs"
+            style="?android:attr/buttonStyleSmall"
+            android:layout_width="44dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/tabs"
+            android:minWidth="0dp"
+            android:text="1"
+            android:textColor="@color/gloam_blueprint"
+            android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/btn_menu"
+            style="?android:attr/buttonStyleSmall"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:contentDescription="@string/menu"
+            android:minWidth="0dp"
+            android:text="⋮"
+            android:textColor="@color/gloam_text_secondary"
+            android:textSize="18sp" />
+    </LinearLayout>
+
+    <!-- Progress bar -->
+    <ProgressBar
+        android:id="@+id/progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:max="100"
+        android:progressDrawable="@drawable/gloam_progress"
+        android:visibility="gone" />
+
+    <!-- Tab strip -->
+    <HorizontalScrollView
+        android:id="@+id/tab_strip_scroll"
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
+        android:background="@color/gloam_bg"
+        android:fillViewport="true"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/tab_strip"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="8dp" />
+    </HorizontalScrollView>
+
+    <!-- Content surface -->
+    <FrameLayout
+        android:id="@+id/content"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="@color/gloam_bg" />
+
+    <!-- Private-mode banner -->
     <TextView
-        android:layout_width="wrap_content"
+        android:id="@+id/private_banner"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:text="@string/tagline"
-        android:textColor="@color/gloam_text_muted"
-        android:textSize="15sp" />
-
-    <View
-        android:layout_width="160dp"
-        android:layout_height="2dp"
-        android:layout_marginTop="20dp"
-        android:background="@drawable/gloam_horizon" />
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="20dp"
-        android:text="@string/credit"
-        android:textColor="@color/gloam_text_secondary"
-        android:textSize="13sp" />
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:fontFamily="monospace"
-        android:text="@string/status"
-        android:textColor="@color/gloam_blueprint"
-        android:textSize="11sp" />
+        android:background="@color/gloam_private"
+        android:padding="6dp"
+        android:text="@string/private_mode_on"
+        android:textColor="@color/gloam_bg"
+        android:textSize="12sp"
+        android:visibility="gone" />
 </LinearLayout>

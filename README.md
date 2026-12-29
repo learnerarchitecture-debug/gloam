@@ -5,7 +5,7 @@
 
 Gloam is a privacy-first, ad-free browser for **Windows** and **Android**, focused on the architecture field. Its long-term engine direction is a full **Chromium** fork with `adblock-rust`; the current Windows v1.1 release is a native Rust/Win32 shell hosting the **Microsoft Edge WebView2** runtime (Chromium), so it is honest to call it a WebView2-based browser shell rather than a full Chromium fork.
 
-> Status: **v1.1 Windows release published on GitHub, built and code-signed (self-signed)** · GitHub auto-update (check → download → install) · Android WebView shell + sync · Rust core crates built and tested  
+> Status: **v1.1 Windows release published on GitHub, built and code-signed (self-signed)** · GitHub auto-update (check → download → install) · Android WebView browser + one-time-pairing sync client (debug APK builds) · Rust core crates built and tested  
 > Full specification: [`docs/GLOAM_SPEC.md`](docs/GLOAM_SPEC.md) · Build status: [`docs/V1.1_ROADMAP.md`](docs/V1.1_ROADMAP.md)
 
 ---
@@ -51,7 +51,7 @@ Gloam checks `https://api.github.com/repos/learnerarchitecture-debug/gloam/relea
 Sync is **local-network only**: the PC hosts a private HTTP endpoint while *Settings → Device sync → Local sync server* is on (off by default, default port `47823`). There is no account, no cloud relay and no outbound sync connection.
 
 1. On Windows, enable **Local sync server** in Settings. A 12-character **one-time pairing code** (for example `ABCD-EFGH-JKLM`) is shown with the server address (`http://<PC-LAN-IP>:47823`, or `http://127.0.0.1:47823` over USB with `adb reverse tcp:47823 tcp:47823`).
-2. On Android, open **Settings → Sync to Windows**, enter the address and the pairing code, and pair. The phone calls `POST /api/v1/pair`; Windows consumes the code immediately and returns a 32-character per-device token, which the phone stores in its private app storage.
+2. On Android, open the browser menu (⋮) → **Sync with Windows**, enter the Windows address (and port if not `47823`) plus the pairing code, and tap **Pair**. The phone calls `POST /api/v1/pair`; Windows consumes the code immediately and returns a 32-character per-device token, which the phone stores in its private app storage, then pulls the existing bookmarks/history once. **Sync now** re-runs the two-way merge; **Forget this device** revokes the token.
 3. Later syncs (`POST /api/v1/sync`) authenticate with that device token (`X-Gloam-Device-Token` or `Authorization: Bearer ...`) and merge **bookmarks and browsing history** both ways without deleting existing local items. The pairing code is never needed again.
 4. Re-pairing the same phone rotates its token; **New code** lets you add another device without disturbing existing ones; **Forget all paired devices** revokes every device token and issues a fresh pairing code.
 

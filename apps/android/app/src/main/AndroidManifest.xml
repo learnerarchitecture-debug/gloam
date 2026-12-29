@@ -2,26 +2,47 @@
 <!-- Gloam — The quiet browser. Built for architecture.
      Developed by Ayush Gupta · © 2026 Ayush Gupta
 
-     NOTE: No INTERNET permission is declared yet on purpose — the privacy-first
-     engine/network layer (DNS router, proxy, Chromium network service) is added
-     in the next milestone with the permissions story documented in the spec. -->
+     Permissions:
+       INTERNET             — browsing and local-network device sync.
+       ACCESS_NETWORK_STATE — read connectivity state (no location, no telemetry).
+       ACCESS_WIFI_STATE    — discover the LAN sync endpoint hint only.
+
+     usesCleartextTraffic is enabled because the Android → Windows device sync
+     endpoint is plain HTTP on the local network (no TLS on a private LAN link).
+     General browsing prefers HTTPS; the sync client only ever contacts the
+     host:port the user paired with, on the local network. No account, no cloud,
+     no analytics. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="true"
         android:theme="@style/Theme.Gloam">
 
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode"
             android:exported="true"
             android:label="@string/app_name"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
             </intent-filter>
         </activity>
     </application>
