@@ -4,3 +4,11 @@ build/
 local.properties
 *.iml
 .idea/
+
+# Release signing material — never commit. The keystore lives outside the repo
+# (see %LOCALAPPDATA%\GloamSigning) and keystore.properties points at it.
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pfx

@@ -5,7 +5,7 @@
 
 Gloam is a privacy-first, ad-free browser for **Windows** and **Android**, focused on the architecture field. Its long-term engine direction is a full **Chromium** fork with `adblock-rust`; the current Windows v1.1 release is a native Rust/Win32 shell hosting the **Microsoft Edge WebView2** runtime (Chromium), so it is honest to call it a WebView2-based browser shell rather than a full Chromium fork.
 
-> Status: **v1.1 Windows release published on GitHub, built and code-signed (self-signed)** · GitHub auto-update (check → download → install) · Android WebView browser + one-time-pairing sync client (debug APK builds) · Rust core crates built and tested  
+> Status: **v1.1 Windows release published on GitHub, built and code-signed (self-signed)** · GitHub auto-update (check → download → install) · Android WebView browser + one-time-pairing sync client + built-in APK auto-update (**signed release APK**) · Rust core crates built and tested  
 > Full specification: [`docs/GLOAM_SPEC.md`](docs/GLOAM_SPEC.md) · Build status: [`docs/V1.1_ROADMAP.md`](docs/V1.1_ROADMAP.md)
 
 ---
@@ -15,6 +15,13 @@ Gloam is a privacy-first, ad-free browser for **Windows** and **Android**, focus
 - **Installer:** [GloamSetup-1.1.0.exe](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.1.0/GloamSetup-1.1.0.exe) (GitHub Release `v1.1.0`) — per-user install by default, no admin prompt, Start Menu shortcut, optional desktop shortcut, uninstaller. Built locally by `apps/windows/build-installer.ps1` into `apps/windows/installer/out/` (not committed).
 - **Executable:** `target/release/Gloam.exe` — embedded icon and version metadata (Product `Gloam`, Company `Ayush Gupta`, Copyright `© 2026 Ayush Gupta`, Comments `Developed by Ayush Gupta`).
 - **Details:** [`apps/windows/README.md`](apps/windows/README.md)
+
+## Android v1.1
+
+- **APK:** [Gloam-1.1.0.apk](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.1.0/Gloam-1.1.0.apk) (GitHub Release `v1.1.0`, signed release build) — sideload on Android 10+ (minSdk 29 / target 36, `versionCode 2`, `versionName 1.1.0`).
+- **Features:** WebView browser shell with Blue Hour chrome, tab strip, omnibox (Google-default search + architecture bangs), interim Gloam Shield (request-level tracker blocking + tracking-parameter cleaning), local bookmarks/history, private tabs (never recorded or synced), Settings, one-time-pairing **local-network sync** with Windows, and a built-in **auto-updater** that offers newer releases through the system package installer. The update source is never shown in the app.
+- **Signing:** the APK is signed with the **Gloam Android release key** (`CN=Gloam, O=Ayush Gupta, C=IN`, RSA 3072, SHA-384; certificate SHA-256 `25:C6:B1:A8:FF:85:5F:6E:A6:4F:A7:CB:04:C7:90:D6:75:EA:14:4A:A1:EA:28:F9:20:1A:E6:B5:3E:89:88:44`). The keystore lives **outside the repository** at `%LOCALAPPDATA%\GloamSigning\gloam-release.jks`; `apps/android/keystore.properties` (gitignored) points to it. Every future update **must be signed with the same key** or Android will reject the upgrade. Without `keystore.properties` (e.g. a fresh clone), `assembleRelease` falls back to debug signing with a warning.
+- **Build:** `cd apps\android` then `.\gradlew.bat :app:assembleRelease :app:bundleRelease` → `app/build/outputs/apk/release/app-release.apk` (R8-minified + resource-shrunk, signed) and `app/build/outputs/bundle/release/app-release.aab` (for Play). `:app:assembleDebug` builds the debug APK.
 
 ### What is in v1.1
 
@@ -45,7 +52,7 @@ Gloam checks `https://api.github.com/repos/learnerarchitecture-debug/gloam/relea
 - **Download & install** downloads the release's `GloamSetup-*.exe` asset to `%LOCALAPPDATA%\Gloam\updates\`, streams progress to the new-tab page and Settings, and verifies the file size, `MZ` executable header and the published `sha256:` asset digest when provided. It then runs the Inno Setup installer silently and relaunches Gloam via `/AUTOLAUNCH=1`.
 - Settings → Updates shows the same native state with extra actions: **Download only**, **Install update**, **Cancel**, **Show update on new tab**, the **Check for updates automatically** toggle and recent releases. Errors (no releases, rate limit, network failure, missing installer asset, digest mismatch) are shown in place without exposing the update source.
 - The public repository `learnerarchitecture-debug/gloam` carries the `v1.1.0` Release with the signed `GloamSetup-1.1.0.exe` and `Gloam-1.1.0.apk` assets; publishing a later Release with a higher tag and the matching `GloamSetup-*.exe` / `Gloam-*.apk` assets is all that is needed for installed copies to detect and install it.
-- **Android** uses the same repository through a built-in updater (`UpdateClient.kt`): at startup it looks for a newer published release with a `Gloam-*.apk` asset, shows a minimal "Update available" prompt with the **What's new** notes, then downloads the APK over HTTPS (verifying size and the `PK` package header) and hands it to the system installer via a `FileProvider` content URI. The update source is never shown, linked or configurable in the app, and **Later** dismisses a release tag until a newer one appears.
+- **Android** uses the same repository through a built-in updater (`UpdateClient.kt`): at startup it looks for a newer published release with a `Gloam-*.apk` asset, shows a minimal "Update available" prompt with the **What's new** notes, then downloads the APK over HTTPS (verifying size and the `PK` package header) and hands it to the system installer via a `FileProvider` content URI. The update source is never shown, linked or configurable in the app, and **Later** dismisses a release tag until a newer one appears. The attached `Gloam-1.1.0.apk` is the **release-signed** build; updates must keep the same signing key.
 
 ### Android → Windows sync
 
@@ -123,7 +130,7 @@ gloam/
     installer/                # Inno Setup 6 script + release notice -> GloamSetup-1.1.0.exe
     signing/                  # Gloam Code Signing public certificate + trust notes
     build-installer.ps1       # one-command build + code-sign + installer
-  apps/android/               # Android WebView browser shell + one-time pairing sync client
+  apps/android/               # Android WebView browser shell + sync client + built-in APK auto-updater (release-signed)
   chromium/                   # planned pinned Chromium fork + src/gloam integration
   canary/                     # planned scheduled ad/YouTube/leak canary harness
 ```
