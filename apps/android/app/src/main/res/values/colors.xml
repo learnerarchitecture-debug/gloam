@@ -1,13 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Gloam Blue Hour palette (brand/tokens/blue-hour.json is the source of truth) -->
+<!-- Gloam Blue Hour palette (brand/tokens/blue-hour.json is the source of truth).
+     Extra tokens extend the brand with surface steps, private-window tones and
+     translucent fills used by the rebuilt Android UI system. -->
 <resources>
     <color name="gloam_bg">#070A0F</color>
+    <color name="gloam_bg_inset">#0A0F16</color>
+    <color name="gloam_overlay">#0B1119</color>
     <color name="gloam_surface">#0F1620</color>
     <color name="gloam_elevated">#151F2C</color>
+    <color name="gloam_elevated_high">#1B2838</color>
     <color name="gloam_border">#243041</color>
+    <color name="gloam_border_strong">#33465E</color>
+
     <color name="gloam_text">#E8EDF3</color>
     <color name="gloam_text_secondary">#A9B6C5</color>
     <color name="gloam_text_muted">#7D8A99</color>
+    <color name="gloam_text_inverse">#070A0F</color>
+
     <color name="gloam_violet">#7C5CFF</color>
     <color name="gloam_dusk">#FF5C7A</color>
     <color name="gloam_signal">#3DDC97</color>
@@ -15,4 +24,26 @@
     <color name="gloam_private">#9CA3FF</color>
     <color name="gloam_warning">#FFB454</color>
     <color name="gloam_danger">#FF4D6D</color>
+
+    <color name="gloam_violet_soft">#267C5CFF</color>
+    <color name="gloam_blueprint_soft">#245BA8FF</color>
+    <color name="gloam_signal_soft">#243DDC97</color>
+    <color name="gloam_dusk_soft">#24FF5C7A</color>
+    <color name="gloam_warning_soft">#24FFB454</color>
+    <color name="gloam_danger_soft">#24FF4D6D</color>
+    <color name="gloam_surface_soft">#CC151F2C</color>
+
+    <!-- Private window palette -->
+    <color name="gloam_private_bg">#0A0C1A</color>
+    <color name="gloam_private_surface">#141830</color>
+    <color name="gloam_private_elevated">#1B2040</color>
+    <color name="gloam_private_border">#333B6B</color>
+    <color name="gloam_private_text">#EEF0FF</color>
+    <color name="gloam_private_muted">#B4B9E0</color>
+    <color name="gloam_private_dim">#8E95C4</color>
+
+    <color name="gloam_scrim">#C705080E</color>
+    <color name="gloam_ripple">#33FFFFFF</color>
+    <color name="gloam_ripple_dark">#40000000</color>
+    <color name="gloam_shadow">#66000000</color>
 </resources>

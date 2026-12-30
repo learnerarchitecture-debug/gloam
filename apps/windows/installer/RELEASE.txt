@@ -1,4 +1,4 @@
-GLOAM 1.2.1 - WINDOWS
+GLOAM 1.3.0 - WINDOWS
 =====================
 
 Thank you for trying Gloam.
@@ -13,7 +13,7 @@ WHAT THIS IS
   a full Chromium fork; the long-term engine direction is a full Chromium
   fork with adblock-rust, as described in docs\V1.1_ROADMAP.md.
 
-WHAT WORKS IN 1.2.1
+WHAT WORKS IN 1.3.0
   - Tabs, omnibox, back / forward / reload / home, bookmarks, menu shortcuts
   - Instant new tabs: opening a new tab switches to it immediately and opens
     Gloam's local start page with no network wait
@@ -69,9 +69,9 @@ WHAT WORKS IN 1.2.1
     size, executable header and GitHub SHA-256 digest, runs the installer
     silently and relaunches itself. The latest Release is published there;
     future Releases with a higher tag are detected automatically.
-  - What's new in 1.2.1: this Windows build keeps the same shell and is
+  - What's new in 1.3.0: this Windows build keeps the same shell and is
     version-bumped so Windows and Android 1.2.0 installs can auto-update.
-    Android 1.2.1 rebuilds the browser layout around a card-based tab
+    Android 1.3.0 rebuilds the browser layout around a card-based tab
     switcher: tabs are no longer chips in the header, but rounded cards in a
     full-screen switcher (adaptive grid, tinted site previews, titles, hosts,
     active outline, private chips and per-card close) opened from a floating

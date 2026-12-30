@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- "Active" chip on the current tab card. -->
+<!-- "Active" chip: gradient blueprint pill. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="#D97C5CFF" />
-    <corners android:radius="9dp" />
+    <gradient
+        android:angle="0"
+        android:startColor="@color/gloam_blueprint"
+        android:endColor="@color/gloam_violet" />
+    <corners android:radius="999dp" />
 </shape>

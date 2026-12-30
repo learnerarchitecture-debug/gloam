@@ -10,13 +10,17 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -44,21 +48,23 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
-import android.widget.Toast
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
+import kotlin.math.abs
 
 /**
  * Gloam for Android — the quiet browser. Built for architecture.
  *
- * A WebView browser with responsive edge-to-edge Blue Hour chrome, a
- * card-based tab switcher, omnibox, interim shield (tracker blocking + URL
- * cleaning), local bookmarks
- * and history, encrypted imported passwords/autofill details, separate private
- * windows, and one-time-pairing local-network sync to Gloam on Windows.
+ * A WebView browser with a rebuilt Blue Hour UI system: edge-to-edge chrome
+ * with a floating toolbar card, a full-screen card tab switcher, an in-activity
+ * bottom-sheet host for every menu and panel, custom snackbar feedback, local
+ * bookmarks and history, encrypted imported passwords/autofill details,
+ * separate private windows, and one-time-pairing local-network sync to Gloam
+ * on Windows. All controls are built through [GloamUi] so the app keeps one
+ * coherent look across every surface.
  *
  * Developed by Ayush Gupta · © 2026 Ayush Gupta
  */
@@ -72,10 +78,12 @@ open class MainActivity : Activity() {
     private val vault: Vault by lazy { Vault.get(this) }
     private val versionNameValue: String by lazy { currentVersionName() }
 
-    private lateinit var root: View
+    private lateinit var root: FrameLayout
+    private lateinit var chromeRoot: View
     private lateinit var toolbar: View
     private lateinit var content: FrameLayout
     private lateinit var omnibox: EditText
+    private lateinit var omniboxIcon: ImageView
     private lateinit var tabDock: View
     private lateinit var tabSwitcher: View
     private lateinit var tabSwitcherScroll: ScrollView
@@ -87,24 +95,70 @@ open class MainActivity : Activity() {
     private var tabSwitcherShown = false
     private lateinit var tabCount: TextView
     private lateinit var progress: ProgressBar
+    private lateinit var privateBannerWrap: View
     private lateinit var privateBanner: TextView
     private lateinit var btnBack: ImageButton
     private lateinit var btnForward: ImageButton
     private lateinit var btnReload: ImageButton
     private lateinit var btnMenu: ImageButton
 
+    // Bottom-sheet host
+    private lateinit var sheetRoot: View
+    private lateinit var sheetScrim: View
+    private lateinit var sheetPanel: View
+    private lateinit var sheetScroll: ScrollView
+    private lateinit var sheetBody: LinearLayout
+    private lateinit var sheetFooter: LinearLayout
+    private lateinit var sheetTitle: TextView
+    private lateinit var sheetSubtitle: TextView
+    private var sheetOpen = false
+    private var sheetPrivate = false
+
+    // Snackbar
+    private lateinit var snack: View
+    private lateinit var snackText: TextView
+    private val snackHandler = Handler(Looper.getMainLooper())
+    private var snackHide: Runnable? = null
+
+    // Fullscreen (video / Fullscreen API) — hides all chrome + system bars.
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+
+    // Auto-hide bottom toolbar while scrolling down.
+    private var toolbarHidden = false
+
+    // Find-in-page
+    private var findActive = false
+    private var findMatches = 0
+    private var findIndex = -1
+    private lateinit var findBar: View
+    private lateinit var findInput: EditText
+    private lateinit var findCount: TextView
+
+    /**
+     * A browser tab. [view] is the view actually shown in the content area — a
+     * [WebView] for ordinary web tabs, or a native panel container for panel
+     * tabs (Settings, History, Bookmarks, …). [webView] is null for panel tabs,
+     * so every web-only operation guards on it.
+     */
     private data class Tab(
         val id: Int,
-        val view: WebView,
+        val view: View,
+        val webView: WebView?,
         var url: String = "",
         var title: String = "",
         val private: Boolean = false,
-        @Volatile var isHome: Boolean = false
+        @Volatile var isHome: Boolean = false,
+        val isPanel: Boolean = false,
+        var isReader: Boolean = false
     )
 
     private val tabs = ArrayList<Tab>()
     private var activeIndex = -1
     private var nextTabId = 1
+
+    /** Builders that (re)create the native content of each panel tab. */
+    private val panelBuilders = HashMap<Int, () -> View>()
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -115,9 +169,11 @@ open class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
 
         root = findViewById(R.id.root)
+        chromeRoot = findViewById(R.id.chrome_root)
         toolbar = findViewById(R.id.toolbar)
         content = findViewById(R.id.content)
         omnibox = findViewById(R.id.omnibox)
+        omniboxIcon = findViewById(R.id.omnibox_icon)
         tabDock = findViewById(R.id.tab_dock)
         tabSwitcher = findViewById(R.id.tab_switcher)
         tabSwitcherScroll = findViewById(R.id.tab_switcher_scroll)
@@ -128,19 +184,52 @@ open class MainActivity : Activity() {
         btnSwitcherOtherWindow = findViewById(R.id.btn_switcher_other_window)
         tabCount = findViewById(R.id.tab_count)
         progress = findViewById(R.id.progress)
+        privateBannerWrap = findViewById(R.id.private_banner_wrap)
         privateBanner = findViewById(R.id.private_banner)
         btnBack = findViewById(R.id.btn_back)
         btnForward = findViewById(R.id.btn_forward)
         btnReload = findViewById(R.id.btn_reload)
         btnMenu = findViewById(R.id.btn_menu)
 
+        sheetRoot = findViewById(R.id.sheet_root)
+        sheetScrim = findViewById(R.id.sheet_scrim)
+        sheetPanel = findViewById(R.id.sheet_panel)
+        sheetScroll = findViewById(R.id.sheet_scroll)
+        sheetBody = findViewById(R.id.sheet_body)
+        sheetFooter = findViewById(R.id.sheet_footer)
+        sheetTitle = findViewById(R.id.sheet_title)
+        sheetSubtitle = findViewById(R.id.sheet_subtitle)
+        snack = findViewById(R.id.snack)
+        snackText = findViewById(R.id.snack_text)
+
+        findBar = findViewById(R.id.find_bar)
+        findInput = findViewById(R.id.find_input)
+        findCount = findViewById(R.id.find_count)
+        findViewById<View>(R.id.find_prev).setOnClickListener { activeTab()?.webView?.findNext(false) }
+        findViewById<View>(R.id.find_next).setOnClickListener { activeTab()?.webView?.findNext(true) }
+        findViewById<View>(R.id.find_close).setOnClickListener { hideFindBar() }
+        findInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_GO) {
+                runFind(findInput.text.toString())
+                true
+            } else false
+        }
+        findInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                runFind(s?.toString().orEmpty())
+            }
+        })
+
         applyEdgeToEdge()
 
-        btnBack.setOnClickListener { activeTab()?.view?.goBack() }
-        btnForward.setOnClickListener { activeTab()?.view?.goForward() }
+        btnBack.setOnClickListener { activeTab()?.webView?.goBack() }
+        btnForward.setOnClickListener { activeTab()?.webView?.goForward() }
         btnReload.setOnClickListener {
             val tab = activeTab() ?: return@setOnClickListener
-            if (tab.isHome) showHome(tab) else tab.view.reload()
+            if (tab.isPanel) return@setOnClickListener
+            if (tab.isHome) showHome(tab) else tab.webView?.reload()
         }
         tabDock.setOnClickListener { showTabSwitcher() }
         btnMenu.setOnClickListener { showMenu() }
@@ -153,6 +242,8 @@ open class MainActivity : Activity() {
             hideTabSwitcher()
             if (privateWindow) openNormalWindow() else openPrivateWindow()
         }
+        findViewById<View>(R.id.btn_sheet_close).setOnClickListener { closeSheet() }
+        sheetScrim.setOnClickListener { closeSheet() }
 
         omnibox.setOnEditorActionListener { _, actionId, event ->
             if (actionId == EditorInfo.IME_ACTION_GO ||
@@ -210,25 +301,36 @@ open class MainActivity : Activity() {
 
     override fun onDestroy() {
         for (tab in tabs) {
-            tab.view.stopLoading()
             content.removeView(tab.view)
-            tab.view.destroy()
+            tab.webView?.stopLoading()
+            tab.webView?.destroy()
         }
         tabs.clear()
+        panelBuilders.clear()
         super.onDestroy()
     }
 
     @Deprecated("Handled explicitly for WebView back navigation")
     override fun onBackPressed() {
+        if (customView != null) {
+            exitCustomView()
+            return
+        }
+        if (sheetOpen) {
+            closeSheet()
+            return
+        }
         if (tabSwitcherShown) {
             hideTabSwitcher()
             return
         }
         val tab = activeTab()
-        if (tab != null && tab.view.canGoBack()) {
-            tab.view.goBack()
+        if (tab != null && !tab.isPanel && tab.webView?.canGoBack() == true) {
+            tab.webView?.goBack()
             return
         }
+        // Panel tabs and the last web tab: close the current tab (a panel tab
+        // simply disappears; the previous tab, or a fresh home tab, shows).
         if (tabs.size > 1) {
             closeTab(activeIndex)
         } else if (privateWindow) {
@@ -283,19 +385,92 @@ open class MainActivity : Activity() {
     }
 
     private fun applyPrivateChrome() {
-        root.setBackgroundColor(PRIVATE_BG)
-        findViewById<View>(R.id.chrome_root).setBackgroundColor(PRIVATE_BG)
+        val privateBg = Color.parseColor(GloamUi.PRIVATE_BG)
+        root.setBackgroundColor(privateBg)
+        chromeRoot.setBackgroundColor(privateBg)
         toolbar.setBackgroundResource(R.drawable.gloam_toolbar_private)
-        content.setBackgroundColor(PRIVATE_BG)
-        tabSwitcher.setBackgroundColor(PRIVATE_BG)
+        content.setBackgroundColor(privateBg)
+        tabSwitcher.setBackgroundColor(privateBg)
         privateBanner.text = getString(R.string.private_window_on)
+        privateBanner.setTextColor(Color.parseColor(GloamUi.PRIVATE))
         tabDock.setBackgroundResource(R.drawable.gloam_tab_dock_private)
-        findViewById<ImageView>(R.id.tab_dock_icon).setColorFilter(Color.parseColor("#9CA3FF"))
-        findViewById<ImageView>(R.id.tab_switcher_icon).setColorFilter(Color.parseColor("#9CA3FF"))
+        findViewById<ImageView>(R.id.tab_dock_icon).setColorFilter(Color.parseColor(GloamUi.PRIVATE))
+        findViewById<ImageView>(R.id.tab_switcher_icon).setColorFilter(Color.parseColor(GloamUi.PRIVATE))
         btnSwitcherNewTab.setBackgroundResource(R.drawable.gloam_button_primary_private)
-        btnSwitcherNewTab.setTextColor(PRIVATE_BG)
+        btnSwitcherNewTab.setTextColor(privateBg)
         btnSwitcherNewTab.text = getString(R.string.new_private_tab)
         btnSwitcherOtherWindow.text = getString(R.string.new_normal_window)
+        omniboxIcon.setColorFilter(Color.parseColor(GloamUi.PRIVATE))
+        sheetPrivate = true
+    }
+
+    // ------------------------------------------------------------- fullscreen
+
+    /**
+     * Shows a web-requested fullscreen view (video player or Fullscreen API)
+     * over everything and hides the browser chrome plus the system bars, so
+     * YouTube & friends get a genuinely immersive surface.
+     */
+    private fun enterCustomView(view: View, callback: WebChromeClient.CustomViewCallback?) {
+        if (customView != null) {
+            callback?.onCustomViewHidden()
+            return
+        }
+        customView = view
+        customViewCallback = callback
+        hideKeyboard()
+        view.layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        root.addView(view)
+        view.elevation = 40f
+        chromeRoot.visibility = View.GONE
+        tabSwitcher.visibility = View.GONE
+        setSystemBarsImmersive(true)
+    }
+
+    /** Tears down the fullscreen view and restores the chrome + system bars. */
+    private fun exitCustomView() {
+        val view = customView ?: return
+        customView = null
+        runCatching { root.removeView(view) }
+        customViewCallback?.onCustomViewHidden()
+        customViewCallback = null
+        chromeRoot.visibility = View.VISIBLE
+        if (!tabSwitcherShown) tabSwitcher.visibility = View.GONE
+        setSystemBarsImmersive(false)
+    }
+
+    /** Hides / restores the status and navigation bars (immersive, swipe-to-return). */
+    private fun setSystemBarsImmersive(immersive: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val controller = window.insetsController ?: return
+                controller.systemBarsBehavior =
+                    WindowInsetsController.BEHAVIOR_SHOW_BARS_BY_SWIPE
+                if (immersive) {
+                    controller.hide(WindowInsets.Type.systemBars())
+                } else {
+                    controller.show(WindowInsets.Type.systemBars())
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            runCatching {
+                val decor = window.decorView
+                decor.systemUiVisibility = if (immersive) {
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                } else {
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------- tabs
@@ -347,6 +522,21 @@ open class MainActivity : Activity() {
                         if (tabSwitcherShown) renderTabCards()
                     }
                 }
+
+                override fun onShowCustomView(
+                    view: View?,
+                    callback: CustomViewCallback?
+                ) {
+                    if (view == null) {
+                        callback?.onCustomViewHidden()
+                        return
+                    }
+                    enterCustomView(view, callback)
+                }
+
+                override fun onHideCustomView() {
+                    exitCustomView()
+                }
             }
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
             settings.apply {
@@ -362,10 +552,81 @@ open class MainActivity : Activity() {
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 safeBrowsingEnabled = true
                 saveFormData = false
+                // Force-dark sites that lack a dark theme (opt-in from Settings).
+                runCatching {
+                    setForceDark(if (prefs.forceDark) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF)
+                    setAlgorithmicDarkeningAllowed(prefs.forceDark)
+                }
                 userAgentString = userAgentString?.replace("Chrome/", "Gloam/$versionNameValue Chrome/")
             }
+            // Auto-hide the bottom toolbar while scrolling down; reveal on scroll up.
+            setOnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+                onWebScroll(scrollY, oldScrollY)
+            }
+            // Report find-in-page match counts to the find bar.
+            runCatching {
+                setFindListener { ordinal, matches, done ->
+                    if (done) {
+                        findIndex = ordinal
+                        findMatches = matches
+                        if (findActive) updateFindCount()
+                    }
+                }
+            }
+            // File downloads go to the system DownloadManager and are tracked.
+            setDownloadListener { url, _, _, mimeType, _ ->
+                startSystemDownload(url, mimeType)
+            }
         }
-        val tab = Tab(nextTabId++, web, private = isPrivate)
+        // Edge swipes navigate back/forward; a downward drag at the top of the
+        // page pull-to-refreshes. The listener returns false so normal page
+        // scrolling, taps and forms are untouched.
+        val edgeSwipe = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onFling(
+                e1: MotionEvent?,
+                e2: MotionEvent,
+                velocityX: Float,
+                velocityY: Float
+            ): Boolean {
+                if (e1 == null) return false
+                val dx = e2.x - e1.x
+                val dy = e2.y - e1.y
+                if (abs(dx) > dp(64) && abs(dx) > abs(dy) * 2 && abs(velocityX) > 200) {
+                    val edge = dp(32)
+                    if (e1.x < edge && dx > 0) {
+                        web.goBack()
+                        return true
+                    }
+                    if (web.width > 0 && e1.x > web.width - edge && dx < 0) {
+                        web.goForward()
+                        return true
+                    }
+                }
+                return false
+            }
+        })
+        var downY = 0f
+        var downX = 0f
+        var pulledFromTop = false
+        web.setOnTouchListener { _, event ->
+            edgeSwipe.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downY = event.y
+                    downX = event.x
+                    pulledFromTop = web.scrollY <= 0
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (pulledFromTop && event.y - downY > dp(130) &&
+                        abs(event.x - downX) < dp(90)
+                    ) {
+                        web.reload()
+                    }
+                }
+            }
+            false
+        }
+        val tab = Tab(nextTabId++, web, web, private = isPrivate)
         tabs.add(tab)
         // Switch to the new tab first — it is visible immediately — then load
         // either the requested target or the local home screen (no network wait).
@@ -381,20 +642,115 @@ open class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Opens a native panel (Settings, History, Bookmarks, Sync, Import, Vault,
+     * About, Update) in its OWN tab, leaving the tab the user was on intact.
+     * [build] returns the panel's root view and is re-run whenever the panel
+     * becomes active so live data (history counts, vault entries, …) stays
+     * fresh. The panel gets a `gloam://`-style [url] for the tab card/omnibox.
+     */
+    private fun openPanelTab(
+        title: String,
+        url: String,
+        build: () -> View
+    ) {
+        val container = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(if (privateWindow) PRIVATE_BG else NORMAL_BG)
+        }
+        val tab = Tab(
+            nextTabId++, container, null,
+            url = url, title = title,
+            private = privateWindow, isPanel = true
+        )
+        panelBuilders[tab.id] = build
+        tabs.add(tab)
+        showTab(tabs.lastIndex)
+        refreshTabUi()
+    }
+
+    /** Re-run the active panel's builder so its content updates in place. */
+    private fun refreshActivePanel() {
+        val tab = activeTab() ?: return
+        if (!tab.isPanel) return
+        val container = tab.view as? ViewGroup ?: return
+        container.removeAllViews()
+        panelBuilders[tab.id]?.invoke()?.let { built ->
+            container.addView(
+                built,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+    }
+
+    /** Scrollable panel body: returns the ScrollView and its content column. */
+    private fun panelScroll(): Pair<ScrollView, LinearLayout> {
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setPadding(
+                GloamUi.dp(this@MainActivity, 18), GloamUi.dp(this@MainActivity, 6),
+                GloamUi.dp(this@MainActivity, 18), GloamUi.dp(this@MainActivity, 26)
+            )
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        scroll.addView(body)
+        return scroll to body
+    }
+
+    /** Large title + muted subtitle used at the top of every panel. */
+    private fun panelHeader(title: String, subtitle: String?): View {
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = GloamUi.dp(this@MainActivity, 14) }
+        }
+        head.addView(GloamUi.text(this, title, 24f, GloamUi.TEXT, GloamUi.DISPLAY_FAMILY, 700))
+        if (!subtitle.isNullOrBlank()) {
+            head.addView(GloamUi.text(this, subtitle, 12.5f, GloamUi.TEXT_MUTED, maxLines = 3).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = GloamUi.dp(this@MainActivity, 4) }
+            })
+        }
+        return head
+    }
+
     /** Render the local start/home screen instantly in [tab] (normal or private variant). */
     private fun showHome(tab: Tab) {
         tab.isHome = true
         tab.url = ""
         tab.title = if (tab.private) privateLabel() else getString(R.string.new_tab)
+        val web = tab.webView ?: return
         runCatching {
-            tab.view.removeJavascriptInterface("Gloam")
-            tab.view.addJavascriptInterface(HomeBridge(tab), "Gloam")
+            web.removeJavascriptInterface("Gloam")
+            web.addJavascriptInterface(HomeBridge(tab), "Gloam")
         }
         val html = HomePage.html(tab.private, engineLabel(), prefs.shieldsEnabled, versionNameValue)
-        tab.view.loadDataWithBaseURL(HomePage.BASE_URL, html, "text/html", "utf-8", null)
+        web.loadDataWithBaseURL(HomePage.BASE_URL, html, "text/html", "utf-8", null)
         if (activeTab()?.id == tab.id) {
             omnibox.setText("")
             updateNavButtons(tab)
+            updateOmniboxIcon(tab)
             updatePrivateBanner()
         }
         refreshTabUi()
@@ -470,8 +826,9 @@ open class MainActivity : Activity() {
         val closingActive = index == activeIndex
         val tab = tabs.removeAt(index)
         content.removeView(tab.view)
-        tab.view.stopLoading()
-        tab.view.destroy()
+        panelBuilders.remove(tab.id)
+        tab.webView?.stopLoading()
+        tab.webView?.destroy()
         if (tabs.isEmpty()) {
             addTab(private = privateWindow)
             return
@@ -488,6 +845,20 @@ open class MainActivity : Activity() {
         if (index !in tabs.indices) return
         activeIndex = index
         val tab = tabs[index]
+        // Rebuild native panel content so it is always fresh when shown.
+        if (tab.isPanel) {
+            val container = tab.view as? ViewGroup
+            container?.removeAllViews()
+            panelBuilders[tab.id]?.invoke()?.let { built ->
+                container?.addView(
+                    built,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+            }
+        }
         for ((i, t) in tabs.withIndex()) {
             t.view.visibility = if (i == index) View.VISIBLE else View.GONE
         }
@@ -496,13 +867,14 @@ open class MainActivity : Activity() {
         omnibox.setText(displayUrl(tab))
         omnibox.setSelection(omnibox.text.length)
         updateNavButtons(tab)
+        updateOmniboxIcon(tab)
         updatePrivateBanner()
         refreshTabUi()
     }
 
     private fun updateNavButtons(tab: Tab) {
-        val canBack = tab.view.canGoBack()
-        val canForward = tab.view.canGoForward()
+        val canBack = tab.webView?.canGoBack() ?: false
+        val canForward = tab.webView?.canGoForward() ?: false
         btnBack.isEnabled = canBack
         btnForward.isEnabled = canForward
         btnBack.alpha = if (canBack) 1f else 0.35f
@@ -511,7 +883,7 @@ open class MainActivity : Activity() {
 
     private fun updatePrivateBanner() {
         val show = privateWindow || activeTab()?.private == true
-        privateBanner.visibility = if (show) View.VISIBLE else View.GONE
+        privateBannerWrap.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
             privateBanner.text = if (privateWindow) {
                 getString(R.string.private_window_on)
@@ -519,6 +891,228 @@ open class MainActivity : Activity() {
                 getString(R.string.private_mode_on)
             }
         }
+    }
+
+    /** Leading omnibox glyph: lock for https, globe for other schemes, search at home. */
+    private fun updateOmniboxIcon(tab: Tab?) {
+        val url = tab?.url.orEmpty()
+        val accent = if (tab?.private == true || privateWindow) GloamUi.PRIVATE else GloamUi.TEXT_MUTED
+        val icon = when {
+            tab == null -> R.drawable.ic_search
+            tab.isPanel -> R.drawable.ic_settings
+            tab.isHome || url.isBlank() -> R.drawable.ic_search
+            url.startsWith("https://", ignoreCase = true) -> R.drawable.ic_lock
+            else -> R.drawable.ic_globe
+        }
+        omniboxIcon.setImageResource(icon)
+        omniboxIcon.setColorFilter(Color.parseColor(accent))
+    }
+
+    // ---------------------------------------------------- auto-hide toolbar
+
+    /** Reveals/hides the bottom toolbar based on scroll direction. */
+    private fun onWebScroll(scrollY: Int, oldScrollY: Int) {
+        if (sheetOpen || tabSwitcherShown || customView != null) return
+        when {
+            scrollY <= 0 -> showToolbar()
+            scrollY > oldScrollY && scrollY > dp(72) -> hideToolbar()
+            scrollY < oldScrollY -> showToolbar()
+        }
+    }
+
+    private fun hideToolbar() {
+        if (toolbarHidden) return
+        toolbarHidden = true
+        toolbar.animate().cancel()
+        toolbar.animate()
+            .translationY(dp(110).toFloat())
+            .alpha(0f)
+            .setDuration(180)
+            .start()
+    }
+
+    private fun showToolbar() {
+        if (!toolbarHidden) return
+        toolbarHidden = false
+        toolbar.animate().cancel()
+        toolbar.animate()
+            .translationY(0f)
+            .alpha(1f)
+            .setDuration(180)
+            .start()
+    }
+
+    /** Applies a saved per-website zoom before a navigation (best effort). */
+    private fun applySiteZoom(web: WebView, url: String) {
+        val host = Shield.hostOf(url)
+        val zoom = prefs.siteZoom(host)
+        if (zoom != 1f) {
+            runCatching { web.setInitialScale((zoom * 100).toInt().coerceIn(25, 500)) }
+        }
+    }
+
+    // ------------------------------------------------------- find in page
+
+    private fun showFindBar() {
+        if (activeTab()?.webView == null) {
+            toast(getString(R.string.open_a_page_first))
+            return
+        }
+        findActive = true
+        findBar.visibility = View.VISIBLE
+        findInput.setText("")
+        findInput.requestFocus()
+        runCatching {
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(findInput, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    private fun hideFindBar() {
+        findActive = false
+        findBar.visibility = View.GONE
+        findCount.text = ""
+        findInput.setText("")
+        runCatching {
+            activeTab()?.webView?.evaluateJavascript(
+                "window.getSelection() && window.getSelection().removeAllRanges();", null
+            )
+        }
+        hideKeyboard()
+    }
+
+    private fun runFind(query: String) {
+        val web = activeTab()?.webView ?: return
+        if (query.isBlank()) {
+            findMatches = 0
+            findIndex = -1
+            findCount.text = ""
+            runCatching { web.findAllAsync("") }
+            return
+        }
+        web.findAllAsync(query)
+    }
+
+    private fun updateFindCount() {
+        findCount.text = when {
+            findMatches == 0 ->
+                if (findInput.text.isNotEmpty()) getString(R.string.find_no_matches) else ""
+            else -> "${findIndex + 1}/$findMatches"
+        }
+    }
+
+    /** Re-applies the force-dark preference to every open web tab. */
+    private fun applyForceDarkToTabs() {
+        for (tab in tabs) {
+            val web = tab.webView ?: continue
+            runCatching {
+                web.settings.setForceDark(
+                    if (prefs.forceDark) WebSettings.FORCE_DARK_ON else WebSettings.FORCE_DARK_OFF
+                )
+                web.settings.setAlgorithmicDarkeningAllowed(prefs.forceDark)
+            }
+        }
+    }
+
+    // --------------------------------------------------------- reader mode
+
+    /** Toggles a clean, text-focused reading view for the current page. */
+    private fun toggleReaderMode() {
+        val tab = activeTab() ?: return
+        val web = tab.webView ?: return
+        if (tab.url.isBlank() || isHomeUrl(tab.url)) {
+            toast(getString(R.string.open_a_page_first))
+            return
+        }
+        if (tab.isReader) {
+            tab.isReader = false
+            web.loadUrl(tab.url)
+            toast(getString(R.string.reader_off))
+        } else {
+            tab.isReader = true
+            runCatching { web.evaluateJavascript(READER_JS, null) }
+            toast(getString(R.string.reader_on))
+        }
+    }
+
+    // ------------------------------------------------------------ downloads
+
+    /** Hands a download to the system DownloadManager and records it. */
+    private fun startSystemDownload(url: String, mimeType: String?) {
+        runCatching {
+            val fileName = url.substringAfterLast('/').substringBefore('?')
+                .ifBlank { "gloam-download" }
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val request = android.app.DownloadManager.Request(Uri.parse(url))
+                .setMimeType(mimeType ?: "application/octet-stream")
+                .setNotificationVisibility(
+                    android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                )
+                .setTitle(getString(R.string.app_name))
+                .setDestinationInExternalPublicDir(
+                    android.os.Environment.DIRECTORY_DOWNLOADS, fileName
+                )
+            val dm = getSystemService(DOWNLOAD_SERVICE) as android.app.DownloadManager
+            val id = dm.enqueue(request)
+            prefs.addDownload(id, fileName, url)
+            toast(getString(R.string.download_started))
+        }.onFailure { toast(getString(R.string.download_failed)) }
+    }
+
+    /** Lists downloads Gloam has started; tapping opens a completed file. */
+    private fun showDownloads() {
+        openPanelTab(getString(R.string.downloads), "gloam://downloads") {
+            val (scroll, body) = panelScroll()
+            body.addView(panelHeader(getString(R.string.downloads), null))
+            val items = prefs.downloads()
+            if (items.isEmpty()) {
+                body.addView(emptyState(this, R.drawable.ic_import, getString(R.string.no_downloads)))
+            } else {
+                val dm = getSystemService(DOWNLOAD_SERVICE) as android.app.DownloadManager
+                for ((id, title, url) in items) {
+                    body.addView(
+                        GloamUi.listRow(
+                            this, R.drawable.ic_file, title, Shield.hostOf(url),
+                            accentHex = if (privateWindow) GloamUi.PRIVATE else GloamUi.BLUEPRINT,
+                            trailingIconRes = R.drawable.ic_external,
+                            trailingTintHex = GloamUi.BLUEPRINT,
+                            onTrailingClick = { openDownload(dm, id) }
+                        ) { openDownload(dm, id) }
+                    )
+                }
+            }
+            scroll
+        }
+    }
+
+    /** Prints the current page through the system print dialog (PDF + printers). */
+    private fun printCurrentPage() {
+        val tab = activeTab() ?: return
+        val web = tab.webView
+        if (web == null) {
+            toast(getString(R.string.open_a_page_first))
+            return
+        }
+        runCatching {
+            val adapter = web.createPrintDocumentAdapter()
+            val printManager = getSystemService(
+                android.content.Context.PRINT_SERVICE
+            ) as android.print.PrintManager
+            val attrs = android.print.PrintAttributes.Builder().build()
+            printManager.print(getString(R.string.app_name), adapter, attrs)
+        }.onFailure { toast(getString(R.string.print_failed)) }
+    }
+
+    private fun openDownload(dm: android.app.DownloadManager, id: Long) {
+        val uri = runCatching { dm.getUriForDownloadedFile(id) }.getOrNull()
+        if (uri == null) {
+            toast(getString(R.string.download_not_ready))
+            return
+        }
+        val name = prefs.downloads().firstOrNull { it.first == id }?.second.orEmpty()
+        runCatching {
+            startActivity(DocumentViewerActivity.intent(this, uri.toString(), name))
+        }.onFailure { toast(getString(R.string.download_open_failed)) }
     }
 
     private fun refreshTabUi() {
@@ -648,6 +1242,7 @@ open class MainActivity : Activity() {
         val title = tabLabel(tab)
         val host = Shield.hostOf(tab.url)
         val subtitle = when {
+            tab.isPanel -> getString(R.string.gloam_panel)
             tab.isHome -> getString(if (tab.private) R.string.private_home else R.string.gloam_home)
             host.isNotBlank() -> host
             else -> displayUrl(tab).ifBlank {
@@ -656,6 +1251,7 @@ open class MainActivity : Activity() {
         }
         val monogramSource = when {
             tab.isHome -> ""
+            tab.isPanel -> tab.title
             host.isNotBlank() -> host
             else -> tab.title.ifBlank { tab.url }
         }
@@ -698,6 +1294,7 @@ open class MainActivity : Activity() {
 
     private fun previewGradient(tab: Tab): GradientDrawable {
         val accent = when {
+            tab.isPanel -> Color.parseColor("#7C5CFF")
             tab.private -> Color.parseColor("#8B7BFF")
             tab.isHome -> Color.parseColor("#5BA8FF")
             else -> {
@@ -819,7 +1416,10 @@ open class MainActivity : Activity() {
                 tab.url = u
                 progress.visibility = View.VISIBLE
             }
-            if (activeTab()?.id == tab.id) omnibox.setText(displayUrl(tab))
+            if (activeTab()?.id == tab.id) {
+                omnibox.setText(displayUrl(tab))
+                updateOmniboxIcon(tab)
+            }
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
@@ -844,6 +1444,7 @@ open class MainActivity : Activity() {
             if (activeTab()?.id == tab.id) {
                 omnibox.setText(displayUrl(tab))
                 updateNavButtons(tab)
+                updateOmniboxIcon(tab)
             }
             refreshTabUi()
             if (!tab.private && !privateWindow && u.startsWith("http", ignoreCase = true)) {
@@ -853,17 +1454,17 @@ open class MainActivity : Activity() {
     }
 
     private fun injectAutofill(tab: Tab, url: String) {
-        if (tab.private || privateWindow) return
+        if (tab.isPanel || tab.private || privateWindow) return
         val host = runCatching { Uri.parse(url).host }.getOrNull().orEmpty()
         if (host.isBlank()) return
         val logins = runCatching { vault.matchingLogins(host) }.getOrDefault(emptyList())
         val profiles = runCatching { vault.profiles() }.getOrDefault(emptyList())
         if (logins.isEmpty() && profiles.isEmpty()) return
         val script = Autofill.scriptFor(url, logins, profiles) ?: return
-        runCatching { tab.view.evaluateJavascript(script, null) }
+        runCatching { tab.webView?.evaluateJavascript(script, null) }
     }
 
-    private fun tabForView(view: WebView): Tab? = tabs.firstOrNull { it.view === view }
+    private fun tabForView(view: WebView): Tab? = tabs.firstOrNull { it.webView === view }
 
     private fun navigateFromOmnibox() {
         val text = omnibox.text.toString().trim()
@@ -902,59 +1503,84 @@ open class MainActivity : Activity() {
 
     private fun loadInActiveTab(url: String) {
         val tab = activeTab() ?: return
+        if (tab.isPanel) {
+            // Navigating while a native panel is open starts a fresh web tab and
+            // leaves the panel tab in place.
+            addTab(target = url)
+            return
+        }
         loadInTab(tab, url)
     }
 
     /** Navigate [tab] to an http(s) URL, detaching the local home bridge first. */
     private fun loadInTab(tab: Tab, url: String) {
+        val web = tab.webView ?: return
         val target = if (prefs.shieldsEnabled) Shield.cleanUrl(url) else url
         if (tab.isHome) {
             tab.isHome = false
-            runCatching { tab.view.removeJavascriptInterface("Gloam") }
+            runCatching { web.removeJavascriptInterface("Gloam") }
         }
         tab.url = target
         tab.title = ""
-        tab.view.loadUrl(target)
+        applySiteZoom(web, target)
+        web.loadUrl(target)
         if (activeTab()?.id == tab.id) {
             omnibox.setText(displayUrl(tab))
             updateNavButtons(tab)
+            updateOmniboxIcon(tab)
         }
     }
 
     // ------------------------------------------------------------------- menu
 
     private fun showMenu() {
-        val items = ArrayList<Pair<String, () -> Unit>>()
-        fun add(labelRes: Int, action: () -> Unit) {
-            items.add(getString(labelRes) to action)
+        val accent = if (privateWindow) GloamUi.PRIVATE else GloamUi.BLUEPRINT
+        openSheet(
+            title = if (privateWindow) getString(R.string.private_window) else getString(R.string.menu),
+            subtitle = getString(R.string.tagline)
+        ) { body ->
+            fun row(iconRes: Int, labelRes: Int, action: () -> Unit) {
+                body.addView(
+                    GloamUi.rowCard(
+                        this, iconRes, getString(labelRes),
+                        accentHex = accent, chevron = true
+                    ) {
+                        closeSheet()
+                        action()
+                    }
+                )
+            }
+            if (privateWindow) {
+                row(R.drawable.ic_plus, R.string.new_private_tab) { addTab(private = true) }
+                row(R.drawable.ic_window, R.string.new_normal_window) { openNormalWindow() }
+                row(R.drawable.ic_home, R.string.home) { showHomeInActiveTab() }
+                row(R.drawable.ic_search, R.string.find_in_page) { showFindBar() }
+                row(R.drawable.ic_reader, R.string.reader_mode) { toggleReaderMode() }
+                row(R.drawable.ic_print, R.string.print_page) { printCurrentPage() }
+                row(R.drawable.ic_bookmark, R.string.add_bookmark) { bookmarkCurrent() }
+                row(R.drawable.ic_bookmark, R.string.bookmarks) { showBookmarks() }
+                row(R.drawable.ic_update, R.string.check_updates) { checkForUpdates(silent = false) }
+                row(R.drawable.ic_settings, R.string.settings) { showSettings() }
+                row(R.drawable.ic_info, R.string.about) { showAbout() }
+                row(R.drawable.ic_close, R.string.close_private_window) { finishAndRemoveTask() }
+            } else {
+                row(R.drawable.ic_plus, R.string.new_tab) { addTab() }
+                row(R.drawable.ic_mask, R.string.new_private_window) { openPrivateWindow() }
+                row(R.drawable.ic_home, R.string.home) { showHomeInActiveTab() }
+                row(R.drawable.ic_search, R.string.find_in_page) { showFindBar() }
+                row(R.drawable.ic_reader, R.string.reader_mode) { toggleReaderMode() }
+                row(R.drawable.ic_print, R.string.print_page) { printCurrentPage() }
+                row(R.drawable.ic_bookmark, R.string.add_bookmark) { bookmarkCurrent() }
+                row(R.drawable.ic_bookmark, R.string.bookmarks) { showBookmarks() }
+                row(R.drawable.ic_history, R.string.history) { showHistory() }
+                row(R.drawable.ic_import, R.string.downloads) { showDownloads() }
+                row(R.drawable.ic_import, R.string.import_from_browser) { showImportHub() }
+                row(R.drawable.ic_sync, R.string.sync_with_windows) { showSync() }
+                row(R.drawable.ic_update, R.string.check_updates) { checkForUpdates(silent = false) }
+                row(R.drawable.ic_settings, R.string.settings) { showSettings() }
+                row(R.drawable.ic_info, R.string.about) { showAbout() }
+            }
         }
-        if (privateWindow) {
-            add(R.string.new_private_tab) { addTab(private = true) }
-            add(R.string.new_normal_window) { openNormalWindow() }
-            add(R.string.home) { showHomeInActiveTab() }
-            add(R.string.add_bookmark) { bookmarkCurrent() }
-            add(R.string.bookmarks) { showBookmarks() }
-            add(R.string.check_updates) { checkForUpdates(silent = false) }
-            add(R.string.settings) { showSettings() }
-            add(R.string.about) { showAbout() }
-            add(R.string.close_private_window) { finishAndRemoveTask() }
-        } else {
-            add(R.string.new_tab) { addTab() }
-            add(R.string.new_private_window) { openPrivateWindow() }
-            add(R.string.home) { showHomeInActiveTab() }
-            add(R.string.add_bookmark) { bookmarkCurrent() }
-            add(R.string.bookmarks) { showBookmarks() }
-            add(R.string.history) { showHistory() }
-            add(R.string.import_from_browser) { showImportHub() }
-            add(R.string.sync_with_windows) { showSync() }
-            add(R.string.check_updates) { checkForUpdates(silent = false) }
-            add(R.string.settings) { showSettings() }
-            add(R.string.about) { showAbout() }
-        }
-        val labels = items.map { it.first }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setItems(labels) { _, which -> items[which].second() }
-            .show()
     }
 
     // -------------------------------------------------------------- bookmarks
@@ -963,130 +1589,190 @@ open class MainActivity : Activity() {
         val tab = activeTab() ?: return
         val url = tab.url
         if (url.isBlank() || !url.startsWith("http", ignoreCase = true)) {
-            toast("Open a page first")
+            toast(getString(R.string.open_a_page_first))
             return
         }
         val title = tab.title.ifBlank { Shield.hostOf(url) }
-        if (store.addBookmark(title, url)) toast("Bookmark saved") else toast("Already bookmarked")
+        if (store.addBookmark(title, url)) {
+            toast(getString(R.string.bookmark_saved))
+        } else {
+            toast(getString(R.string.bookmark_exists))
+        }
     }
 
     private fun showBookmarks() {
-        val items = store.bookmarks()
-        if (items.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.bookmarks)
-                .setMessage(R.string.no_bookmarks)
-                .setPositiveButton(android.R.string.ok, null)
-                .show()
-            return
-        }
-        val rows = items.map { (title, url) ->
-            title.ifBlank { Shield.hostOf(url) } to url
-        }
-        val builder = AlertDialog.Builder(this)
-            .setTitle(R.string.bookmarks)
-            .setAdapter(twoLineAdapter(rows)) { _, which ->
-                addTab(target = items[which].second)
+        openPanelTab(getString(R.string.bookmarks), "gloam://bookmarks") {
+            val (scroll, body) = panelScroll()
+            val items = store.bookmarks()
+            val accent = if (privateWindow) GloamUi.PRIVATE else GloamUi.WARNING
+            body.addView(
+                panelHeader(
+                    getString(R.string.bookmarks),
+                    if (items.isEmpty()) null else pluralRows(items.size, "bookmark")
+                )
+            )
+            if (items.isEmpty()) {
+                body.addView(emptyState(this, R.drawable.ic_bookmark, getString(R.string.no_bookmarks)))
+            } else {
+                for ((title, url) in items) {
+                    body.addView(
+                        GloamUi.listRow(
+                            this, R.drawable.ic_bookmark,
+                            title.ifBlank { Shield.hostOf(url) }, Shield.hostOf(url),
+                            accentHex = accent,
+                            trailingIconRes = R.drawable.ic_trash,
+                            trailingTintHex = GloamUi.DANGER,
+                            onTrailingClick = {
+                                store.removeBookmark(url)
+                                toast(getString(R.string.bookmark_removed))
+                                refreshActivePanel()
+                            }
+                        ) {
+                            addTab(target = url)
+                        }
+                    )
+                }
             }
-            .setNegativeButton(android.R.string.cancel, null)
-            .setNeutralButton(R.string.remove_bookmark) { _, _ -> removeBookmarkDialog(items) }
-        builder.show()
-    }
-
-    private fun removeBookmarkDialog(items: List<Pair<String, String>>) {
-        val rows = items.map { (title, url) -> title.ifBlank { Shield.hostOf(url) } to url }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.remove_bookmark)
-            .setAdapter(twoLineAdapter(rows)) { _, which ->
-                store.removeBookmark(items[which].second)
-                toast("Bookmark removed")
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            scroll
+        }
     }
 
     private fun showHistory() {
-        val items = store.history()
-        if (items.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.history)
-                .setMessage(R.string.no_history)
-                .setPositiveButton(android.R.string.ok, null)
-                .show()
-            return
-        }
-        val rows = items.take(300).map { (url, title, at) ->
-            title.ifBlank { Shield.hostOf(url) } to "$url  ·  ${timeAgo(at)}"
-        }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.history)
-            .setAdapter(twoLineAdapter(rows)) { _, which ->
-                addTab(target = items[which].first)
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .setNeutralButton(R.string.clear_history) { _, _ ->
-                AlertDialog.Builder(this)
-                    .setTitle(R.string.clear_history)
-                    .setMessage("Delete all browsing history on this device?")
-                    .setPositiveButton(android.R.string.ok) { _, _ ->
-                        store.clearHistory()
-                        toast("History cleared")
+        openPanelTab(getString(R.string.history), "gloam://history") {
+            val (scroll, body) = panelScroll()
+            val items = store.history()
+            val accent = if (privateWindow) GloamUi.PRIVATE else GloamUi.SIGNAL
+            body.addView(
+                panelHeader(
+                    getString(R.string.history),
+                    if (items.isEmpty()) null else pluralRows(items.size, "item")
+                )
+            )
+            if (items.isEmpty()) {
+                body.addView(emptyState(this, R.drawable.ic_history, getString(R.string.no_history)))
+            } else {
+                for ((url, title, at) in items.take(300)) {
+                    body.addView(
+                        GloamUi.listRow(
+                            this, R.drawable.ic_history,
+                            title.ifBlank { Shield.hostOf(url) },
+                            "${Shield.hostOf(url)}  ·  ${timeAgo(at)}",
+                            accentHex = accent
+                        ) {
+                            addTab(target = url)
+                        }
+                    )
+                }
+                body.addView(
+                    GloamUi.dangerButton(this, getString(R.string.clear_history)) {
+                        confirmClearHistory()
                     }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
+                )
             }
-            .show()
+            scroll
+        }
     }
+
+    private fun confirmClearHistory() {
+        openSheet(
+            title = getString(R.string.clear_history),
+            subtitle = getString(R.string.confirm_clear_history),
+            footer = { footer ->
+                footer.addView(
+                    GloamUi.dangerButton(this, getString(R.string.clear_history)) {
+                        store.clearHistory()
+                        toast(getString(R.string.history_cleared))
+                        closeSheet()
+                        refreshActivePanel()
+                    }
+                )
+                footer.addView(
+                    GloamUi.outlineButton(
+                        this, getString(R.string.sheet_cancel),
+                        privateStyle = privateWindow
+                    ) { closeSheet() }
+                )
+            }
+        ) { body ->
+            body.addView(sheetNote(getString(R.string.confirm_clear_history), R.drawable.ic_trash, GloamUi.DANGER))
+        }
+    }
+
+    /** Dashed empty-state tile with an icon and a message. */
+    private fun emptyState(activity: MainActivity, iconRes: Int, message: String): View {
+        val tile = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundResource(R.drawable.gloam_empty)
+            setPadding(GloamUi.dp(activity, 22), GloamUi.dp(activity, 26), GloamUi.dp(activity, 22), GloamUi.dp(activity, 26))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = GloamUi.dp(activity, 4); bottomMargin = GloamUi.dp(activity, 4) }
+        }
+        tile.addView(GloamUi.iconBubble(activity, iconRes, GloamUi.TEXT_MUTED, 52, 24, 18).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = GloamUi.dp(activity, 14) }
+        })
+        tile.addView(GloamUi.text(activity, message, 12.5f, GloamUi.TEXT_MUTED, maxLines = 6, gravity = Gravity.CENTER))
+        return tile
+    }
+
+    private fun pluralRows(count: Int, noun: String): String =
+        if (count == 1) "1 $noun" else "$count $noun${"s"}"
 
     // ----------------------------------------------------------------- import
 
     private fun showImportHub() {
-        val browsers = ImportManager.installedBrowsers(this)
-        val loginCount = runCatching { vault.logins().size }.getOrDefault(0)
-        val profileCount = runCatching { vault.profiles().size }.getOrDefault(0)
-        val layout = dialogBody()
-        layout.addView(infoText("Bring bookmarks, history, passwords and contact/autofill details over from another browser. Android keeps other browsers' saved data in private app storage, so Gloam can check shared system-browser data where a browser exposes it, and import an export file you choose."))
+        openPanelTab(getString(R.string.import_from_browser), "gloam://import") {
+            val (scroll, body) = panelScroll()
+            val priv = privateWindow
+            val accent = if (priv) GloamUi.PRIVATE else GloamUi.BLUEPRINT
+            body.addView(panelHeader(getString(R.string.import_from_browser), null))
+            body.addView(sheetNote(getString(R.string.import_intro), R.drawable.ic_import, accent))
 
-        layout.addView(label("Installed browsers"))
-        val browserRows = ArrayList<Pair<Button, ImportManager.BrowserApp>>()
-        if (browsers.isEmpty()) {
-            layout.addView(infoText("No other browsers detected on this device."))
-        } else {
-            for (browser in browsers) {
-                val row = actionRowButton(browser.label)
-                layout.addView(row)
-                browserRows.add(row to browser)
+            body.addView(sheetSection(getString(R.string.import_installed)))
+            val browsers = ImportManager.installedBrowsers(this)
+            if (browsers.isEmpty()) {
+                body.addView(emptyState(this, R.drawable.ic_globe, getString(R.string.import_none_found)))
+            } else {
+                for (browser in browsers) {
+                    body.addView(
+                        GloamUi.rowCard(this, R.drawable.ic_globe, browser.label,
+                            accentHex = accent, chevron = true) { showBrowserImportSheet(browser) }
+                    )
+                }
             }
-        }
 
-        layout.addView(label("Import options"))
-        val fileBtn = actionRowButton("Import from browser export file…")
-        val systemBtn = actionRowButton("Check all browsers for shared bookmarks & history")
-        val vaultBtn = actionRowButton("Passwords & autofill details ($loginCount logins · $profileCount details)")
-        val autofillBtn = actionRowButton(getString(R.string.system_autofill_settings))
-        layout.addView(fileBtn)
-        layout.addView(systemBtn)
-        layout.addView(vaultBtn)
-        layout.addView(autofillBtn)
-        layout.addView(infoText("Export files supported: bookmarks HTML (Chrome, Edge, Firefox, Samsung Internet, Brave…), Chrome/Firefox bookmarks JSON, Chrome/Edge password CSV, and CSV/JSON for history, passwords and contact details. Imported passwords and details are stored AES-256-GCM encrypted on this device (Android Keystore) and are never uploaded."))
-
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(R.string.import_from_browser)
-            .setView(scrollDialogView(layout))
-            .setNegativeButton(android.R.string.cancel, null)
-            .create()
-        for ((row, browser) in browserRows) {
-            row.setOnClickListener { dialog.dismiss(); showBrowserImportDialog(browser) }
+            body.addView(sheetSection(getString(R.string.import_options)))
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_file, getString(R.string.import_from_file),
+                    accentHex = accent, chevron = true) { pickImportFile() }
+            )
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_shield, getString(R.string.import_shared_all),
+                    accentHex = accent, chevron = true) { importSystemBrowserData() }
+            )
+            val loginCount = runCatching { vault.logins().size }.getOrDefault(0)
+            val profileCount = runCatching { vault.profiles().size }.getOrDefault(0)
+            body.addView(
+                GloamUi.rowCard(
+                    this, R.drawable.ic_vault,
+                    "${getString(R.string.saved_logins)} ($loginCount) · ${getString(R.string.saved_details)} ($profileCount)",
+                    accentHex = if (priv) GloamUi.PRIVATE else GloamUi.VIOLET, chevron = true
+                ) { showVault() }
+            )
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_key, getString(R.string.system_autofill_settings),
+                    accentHex = accent, chevron = true) { openAutofillSettings() }
+            )
+            body.addView(sheetNote(getString(R.string.import_note), R.drawable.ic_info))
+            scroll
         }
-        fileBtn.setOnClickListener { dialog.dismiss(); pickImportFile() }
-        systemBtn.setOnClickListener { dialog.dismiss(); importSystemBrowserData() }
-        vaultBtn.setOnClickListener { dialog.dismiss(); showVault() }
-        autofillBtn.setOnClickListener { dialog.dismiss(); openAutofillSettings() }
-        dialog.show()
     }
 
-    private fun showBrowserImportDialog(browser: ImportManager.BrowserApp) {
-        val layout = dialogBody()
+    private fun showBrowserImportSheet(browser: ImportManager.BrowserApp) {
         val pkg = browser.packageName.lowercase()
         val howTo = when {
             pkg.contains("chrome") || pkg.contains("brave") || pkg.contains("edge") || pkg.contains("emmx") ->
@@ -1098,20 +1784,31 @@ open class MainActivity : Activity() {
             else ->
                 "In ${browser.label}, open the bookmark manager, password manager or data-export settings and choose Export (HTML, CSV or JSON)."
         }
-        layout.addView(infoText(howTo))
-        layout.addView(infoText("Android usually blocks apps from reading another browser's private bookmarks, history and passwords. Gloam can first check whether ${browser.label} exposes shared bookmarks/history through Android's browser provider. If it does not, export from ${browser.label} and choose the file here."))
-        val checkBtn = actionRowButton("Check ${browser.label} shared bookmarks & history")
-        val fileBtn = actionRowButton("Choose ${browser.label} export file…")
-        layout.addView(checkBtn)
-        layout.addView(fileBtn)
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(browser.label)
-            .setView(scrollDialogView(layout))
-            .setNegativeButton(android.R.string.cancel, null)
-            .create()
-        checkBtn.setOnClickListener { dialog.dismiss(); importFromBrowserProvider(browser) }
-        fileBtn.setOnClickListener { dialog.dismiss(); pickImportFile() }
-        dialog.show()
+        openSheet(title = browser.label) { body ->
+            body.addView(sheetNote(howTo, R.drawable.ic_info))
+            body.addView(
+                sheetNote(
+                    "Android usually blocks apps from reading another browser's private bookmarks, history and passwords. Gloam can first check whether ${browser.label} exposes shared bookmarks/history through Android's browser provider. If it does not, export from ${browser.label} and choose the file here.",
+                    R.drawable.ic_lock
+                )
+            )
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_shield,
+                    "Check ${browser.label} shared bookmarks & history",
+                    accentHex = if (privateWindow) GloamUi.PRIVATE else GloamUi.BLUEPRINT, chevron = true) {
+                    closeSheet()
+                    importFromBrowserProvider(browser)
+                }
+            )
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_file,
+                    "Choose ${browser.label} export file…",
+                    accentHex = if (privateWindow) GloamUi.PRIVATE else GloamUi.BLUEPRINT, chevron = true) {
+                    closeSheet()
+                    pickImportFile()
+                }
+            )
+        }
     }
 
     private fun importFromBrowserProvider(browser: ImportManager.BrowserApp) {
@@ -1169,11 +1866,9 @@ open class MainActivity : Activity() {
             if (parts.isNotEmpty()) append("Imported: ").append(parts.joinToString(" · ")).append("\n\n")
             append(summary.detail.ifBlank { if (summary.total > 0) "" else "Nothing new to import." })
         }.trim()
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setMessage(message)
-            .setPositiveButton(android.R.string.ok, null)
-            .show()
+        openSheet(title = title) { body ->
+            body.addView(sheetNote(message, R.drawable.ic_check, GloamUi.SIGNAL))
+        }
     }
 
     private fun openAutofillSettings() {
@@ -1191,270 +1886,341 @@ open class MainActivity : Activity() {
     // ------------------------------------------------------- passwords & vault
 
     private fun showVault() {
-        val logins = runCatching { vault.logins() }.getOrDefault(emptyList())
-        val profiles = runCatching { vault.profiles() }.getOrDefault(emptyList())
-        val layout = dialogBody()
-        layout.addView(infoText("Saved passwords and contact details are encrypted with a key held by Android Keystore. On matching normal pages Gloam shows a fill chip — tap it to fill; forms are never submitted automatically. Private windows never autofill."))
-        val loginsBtn = actionRowButton("${getString(R.string.saved_logins)} (${logins.size})")
-        val profilesBtn = actionRowButton("${getString(R.string.saved_details)} (${profiles.size})")
-        val addLoginBtn = actionRowButton(getString(R.string.add_login))
-        val addProfileBtn = actionRowButton(getString(R.string.add_details))
-        val autofillBtn = actionRowButton(getString(R.string.system_autofill_settings))
-        layout.addView(loginsBtn)
-        layout.addView(profilesBtn)
-        layout.addView(addLoginBtn)
-        layout.addView(addProfileBtn)
-        layout.addView(autofillBtn)
-        layout.addView(infoText("Other browsers' saved passwords cannot be read automatically on Android. Import an exported password CSV (Chrome/Edge/Brave) or JSON to bring them into this vault. Android's own autofill service (for example Google Password Manager) can also fill WebView login forms."))
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Passwords & autofill")
-            .setView(scrollDialogView(layout))
-            .setNegativeButton(android.R.string.cancel, null)
-            .create()
-        loginsBtn.setOnClickListener { dialog.dismiss(); showLogins() }
-        profilesBtn.setOnClickListener { dialog.dismiss(); showProfiles() }
-        addLoginBtn.setOnClickListener { dialog.dismiss(); addLoginDialog() }
-        addProfileBtn.setOnClickListener { dialog.dismiss(); addProfileDialog() }
-        autofillBtn.setOnClickListener { dialog.dismiss(); openAutofillSettings() }
-        dialog.show()
+        openPanelTab(getString(R.string.vault_title), "gloam://vault") {
+            val (scroll, body) = panelScroll()
+            val priv = privateWindow
+            val accent = if (priv) GloamUi.PRIVATE else GloamUi.VIOLET
+            val logins = runCatching { vault.logins() }.getOrDefault(emptyList())
+            val profiles = runCatching { vault.profiles() }.getOrDefault(emptyList())
+            body.addView(panelHeader(getString(R.string.vault_title), null))
+            body.addView(sheetNote(getString(R.string.vault_intro), R.drawable.ic_vault, accent))
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_user,
+                    "${getString(R.string.saved_logins)} (${logins.size})",
+                    accentHex = accent, chevron = true) { showLogins() }
+            )
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_id,
+                    "${getString(R.string.saved_details)} (${profiles.size})",
+                    accentHex = accent, chevron = true) { showProfiles() }
+            )
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_plus, getString(R.string.add_login),
+                    accentHex = accent, chevron = true) { addLoginSheet() }
+            )
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_plus, getString(R.string.add_details),
+                    accentHex = accent, chevron = true) { addProfileSheet() }
+            )
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_key, getString(R.string.system_autofill_settings),
+                    accentHex = accent, chevron = true) { openAutofillSettings() }
+            )
+            body.addView(sheetNote(getString(R.string.vault_note), R.drawable.ic_info))
+            scroll
+        }
     }
 
     private fun showLogins() {
         val items = runCatching { vault.logins() }.getOrDefault(emptyList())
-        if (items.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.saved_logins)
-                .setMessage("No saved logins yet. Import a password CSV/JSON or add one manually.")
-                .setPositiveButton(android.R.string.ok, null)
-                .show()
-            return
+        val accent = if (privateWindow) GloamUi.PRIVATE else GloamUi.VIOLET
+        openSheet(
+            title = getString(R.string.saved_logins),
+            subtitle = if (items.isEmpty()) null else pluralRows(items.size, "login"),
+            footer = { footer ->
+                footer.addView(
+                    GloamUi.primaryButton(this, getString(R.string.add_login), privateWindow) {
+                        closeSheet()
+                        addLoginSheet()
+                    }
+                )
+            }
+        ) { body ->
+            if (items.isEmpty()) {
+                body.addView(emptyState(this, R.drawable.ic_user, getString(R.string.no_logins_yet)))
+                return@openSheet
+            }
+            for (login in items) {
+                body.addView(
+                    GloamUi.listRow(
+                        this, R.drawable.ic_user,
+                        login.username.ifBlank { getString(R.string.no_username) },
+                        Shield.hostOf(login.url),
+                        accentHex = accent,
+                        trailingIconRes = R.drawable.ic_trash,
+                        onTrailingClick = {
+                            if (vault.removeLogin(login)) {
+                                toast(getString(R.string.login_removed))
+                            } else {
+                                toast(getString(R.string.vault_updated))
+                            }
+                            showLogins()
+                        }
+                    ) { showLoginDetail(login) }
+                )
+            }
         }
-        val rows = items.map { login ->
-            val user = login.username.ifBlank { "(no username)" }
-            "$user  ·  ${Shield.hostOf(login.url)}" to login.url
-        }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.saved_logins)
-            .setAdapter(twoLineAdapter(rows)) { _, which -> showLoginDetail(items[which]) }
-            .setNegativeButton(android.R.string.cancel, null)
-            .setNeutralButton("Remove") { _, _ -> pickRemoveLogin(items) }
-            .show()
     }
 
     private fun showLoginDetail(login: Vault.Login, reveal: Boolean = false) {
         val password = if (reveal) login.password else "•".repeat(login.password.length.coerceIn(6, 16))
-        val message = "Site: ${Shield.hostOf(login.url)}\nURL: ${login.url}\nUsername: ${login.username.ifBlank { "(none)" }}\nPassword: $password"
-        val builder = AlertDialog.Builder(this)
-            .setTitle(login.title.ifBlank { Shield.hostOf(login.url) })
-            .setMessage(message)
-        if (reveal) {
-            builder.setPositiveButton(android.R.string.ok, null)
-        } else {
-            builder.setPositiveButton("Show password") { _, _ -> showLoginDetail(login, reveal = true) }
-            builder.setNegativeButton(android.R.string.cancel, null)
+        val footerFn: ((LinearLayout) -> Unit)? = if (reveal) null else { footer ->
+            footer.addView(
+                GloamUi.outlineButton(this, getString(R.string.show_password), privateWindow) {
+                    showLoginDetail(login, reveal = true)
+                }
+            )
         }
-        builder.show()
-    }
-
-    private fun pickRemoveLogin(items: List<Vault.Login>) {
-        val rows = items.map { login ->
-            login.username.ifBlank { "(no username)" } to Shield.hostOf(login.url)
+        openSheet(
+            title = login.title.ifBlank { Shield.hostOf(login.url) },
+            footer = footerFn
+        ) { body ->
+            body.addView(detailRow("Site", Shield.hostOf(login.url)))
+            body.addView(detailRow("URL", login.url, mono = true))
+            body.addView(detailRow("Username", login.username.ifBlank { "(none)" }))
+            body.addView(detailRow("Password", password, mono = true))
         }
-        AlertDialog.Builder(this)
-            .setTitle("Remove login")
-            .setAdapter(twoLineAdapter(rows)) { _, which ->
-                if (vault.removeLogin(items[which])) toast("Login removed") else toast("Could not update vault")
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
     }
 
     private fun showProfiles() {
         val items = runCatching { vault.profiles() }.getOrDefault(emptyList())
-        if (items.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.saved_details)
-                .setMessage("No saved contact details yet. Import a CSV/JSON export or add details manually.")
-                .setPositiveButton(android.R.string.ok, null)
-                .show()
-            return
+        val accent = if (privateWindow) GloamUi.PRIVATE else GloamUi.VIOLET
+        openSheet(
+            title = getString(R.string.saved_details),
+            subtitle = if (items.isEmpty()) null else pluralRows(items.size, "entry"),
+            footer = { footer ->
+                footer.addView(
+                    GloamUi.primaryButton(this, getString(R.string.add_details), privateWindow) {
+                        closeSheet()
+                        addProfileSheet()
+                    }
+                )
+            }
+        ) { body ->
+            if (items.isEmpty()) {
+                body.addView(emptyState(this, R.drawable.ic_id, getString(R.string.no_details_yet)))
+                return@openSheet
+            }
+            for (p in items) {
+                val title = p.name.ifBlank { p.email.ifBlank { p.phone.ifBlank { getString(R.string.contact_details) } } }
+                val subtitle = listOf(p.email, p.phone, p.city, p.country).filter { it.isNotBlank() }.joinToString(" · ")
+                    .ifBlank { listOf(p.address, p.company).filter { it.isNotBlank() }.joinToString(" · ") }
+                    .ifBlank { getString(R.string.saved_contact_details) }
+                body.addView(
+                    GloamUi.listRow(
+                        this, R.drawable.ic_id, title, subtitle,
+                        accentHex = accent,
+                        trailingIconRes = R.drawable.ic_trash,
+                        onTrailingClick = {
+                            if (vault.removeProfile(p)) {
+                                toast(getString(R.string.details_removed))
+                            } else {
+                                toast(getString(R.string.vault_updated))
+                            }
+                            showProfiles()
+                        }
+                    ) { showProfileDetail(p) }
+                )
+            }
         }
-        val rows = items.map { p ->
-            val title = p.name.ifBlank { p.email.ifBlank { p.phone.ifBlank { "Contact details" } } }
-            val subtitle = listOf(p.email, p.phone, p.city, p.country).filter { it.isNotBlank() }.joinToString(" · ")
-                .ifBlank { listOf(p.address, p.company).filter { it.isNotBlank() }.joinToString(" · ") }
-                .ifBlank { "Saved contact details" }
-            title to subtitle
-        }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.saved_details)
-            .setAdapter(twoLineAdapter(rows)) { _, which -> showProfileDetail(items[which]) }
-            .setNegativeButton(android.R.string.cancel, null)
-            .setNeutralButton("Remove") { _, _ -> pickRemoveProfile(items) }
-            .show()
     }
 
     private fun showProfileDetail(profile: Vault.Profile) {
-        val lines = ArrayList<String>()
-        if (profile.name.isNotBlank()) lines.add("Name: ${profile.name}")
-        if (profile.email.isNotBlank()) lines.add("Email: ${profile.email}")
-        if (profile.phone.isNotBlank()) lines.add("Phone: ${profile.phone}")
-        if (profile.address.isNotBlank()) lines.add("Address: ${profile.address}")
-        if (profile.city.isNotBlank()) lines.add("City: ${profile.city}")
-        if (profile.state.isNotBlank()) lines.add("State/Region: ${profile.state}")
-        if (profile.zip.isNotBlank()) lines.add("ZIP/Postal code: ${profile.zip}")
-        if (profile.country.isNotBlank()) lines.add("Country: ${profile.country}")
-        if (profile.company.isNotBlank()) lines.add("Company: ${profile.company}")
-        AlertDialog.Builder(this)
-            .setTitle(R.string.saved_details)
-            .setMessage(lines.joinToString("\n"))
-            .setPositiveButton(android.R.string.ok, null)
-            .show()
-    }
-
-    private fun pickRemoveProfile(items: List<Vault.Profile>) {
-        val rows = items.map { p ->
-            p.name.ifBlank { p.email.ifBlank { p.phone.ifBlank { "Contact details" } } } to
-                listOf(p.email, p.phone).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "Saved details" }
+        openSheet(title = getString(R.string.saved_details)) { body ->
+            if (profile.name.isNotBlank()) body.addView(detailRow("Name", profile.name))
+            if (profile.email.isNotBlank()) body.addView(detailRow("Email", profile.email))
+            if (profile.phone.isNotBlank()) body.addView(detailRow("Phone", profile.phone))
+            if (profile.address.isNotBlank()) body.addView(detailRow("Address", profile.address))
+            if (profile.city.isNotBlank()) body.addView(detailRow("City", profile.city))
+            if (profile.state.isNotBlank()) body.addView(detailRow("State / Region", profile.state))
+            if (profile.zip.isNotBlank()) body.addView(detailRow("ZIP / Postal code", profile.zip))
+            if (profile.country.isNotBlank()) body.addView(detailRow("Country", profile.country))
+            if (profile.company.isNotBlank()) body.addView(detailRow("Company", profile.company))
         }
-        AlertDialog.Builder(this)
-            .setTitle("Remove details")
-            .setAdapter(twoLineAdapter(rows)) { _, which ->
-                if (vault.removeProfile(items[which])) toast("Details removed") else toast("Could not update vault")
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
     }
 
-    private fun addLoginDialog() {
-        val layout = dialogBody()
-        val siteField = field("Site or URL (e.g. example.com)", inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
-        val userField = field("Username or email", inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
-        val passField = field("Password", inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        layout.addView(siteField)
-        layout.addView(userField)
-        layout.addView(passField)
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(R.string.add_login)
-            .setView(scrollDialogView(layout))
-            .setPositiveButton("Save", null)
-            .setNegativeButton(android.R.string.cancel, null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val site = siteField.text.toString().trim()
-                val user = userField.text.toString().trim()
-                val pass = passField.text.toString()
-                if (site.isBlank() || user.isBlank() || pass.isBlank()) {
-                    toast("Enter a site, username and password")
-                    return@setOnClickListener
-                }
-                if (vault.addLogin(Vault.Login(site, user, pass))) {
-                    dialog.dismiss()
-                    toast("Login saved in encrypted vault")
-                } else {
-                    toast("Could not save that login")
-                }
-            }
-        }
-        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        dialog.show()
-    }
-
-    private fun addProfileDialog() {
-        val layout = dialogBody()
-        val nameField = field("Full name", inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PERSON_NAME)
-        val emailField = field("Email", inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
-        val phoneField = field("Phone", inputType = InputType.TYPE_CLASS_PHONE)
-        val addressField = field("Street address")
-        val cityField = field("City")
-        val stateField = field("State / Region")
-        val zipField = field("ZIP / Postal code")
-        val countryField = field("Country")
-        val companyField = field("Company (optional)")
-        listOf(nameField, emailField, phoneField, addressField, cityField, stateField, zipField, countryField, companyField)
-            .forEach { layout.addView(it) }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(R.string.add_details)
-            .setView(scrollDialogView(layout))
-            .setPositiveButton("Save", null)
-            .setNegativeButton(android.R.string.cancel, null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val name = nameField.text.toString().trim()
-                val email = emailField.text.toString().trim()
-                val phone = phoneField.text.toString().trim()
-                if (name.isBlank() && email.isBlank() && phone.isBlank()) {
-                    toast("Enter at least a name, email or phone")
-                    return@setOnClickListener
-                }
-                val profile = Vault.Profile(
-                    name = name,
-                    email = email,
-                    phone = phone,
-                    address = addressField.text.toString().trim(),
-                    city = cityField.text.toString().trim(),
-                    state = stateField.text.toString().trim(),
-                    zip = zipField.text.toString().trim(),
-                    country = countryField.text.toString().trim(),
-                    company = companyField.text.toString().trim()
+    private fun addLoginSheet() {
+        val priv = privateWindow
+        val (_, siteField) = GloamUi.labeledField(
+            this, "Site or URL", "example.com", "",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI, priv
+        )
+        val (_, userField) = GloamUi.labeledField(
+            this, "Username or email", "", "",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, priv
+        )
+        val (_, passField) = GloamUi.labeledField(
+            this, "Password", "", "",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, priv
+        )
+        openSheet(
+            title = getString(R.string.add_login),
+            footer = { footer ->
+                footer.addView(
+                    GloamUi.primaryButton(this, getString(R.string.save), priv) {
+                        val site = siteField.text.toString().trim()
+                        val user = userField.text.toString().trim()
+                        val pass = passField.text.toString()
+                        when {
+                            site.isBlank() || user.isBlank() || pass.isBlank() ->
+                                toast(getString(R.string.login_missing_fields))
+                            vault.addLogin(Vault.Login(site, user, pass)) -> {
+                                closeSheet()
+                                toast(getString(R.string.login_saved))
+                                refreshActivePanel()
+                            }
+                            else -> toast(getString(R.string.login_save_failed))
+                        }
+                    }
                 )
-                if (vault.addProfile(profile)) {
-                    dialog.dismiss()
-                    toast("Details saved in encrypted vault")
-                } else {
-                    toast("Could not save those details")
-                }
             }
+        ) { body ->
+            body.addView(siteField.parent as View)
+            body.addView(userField.parent as View)
+            body.addView(passField.parent as View)
         }
-        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        dialog.show()
+    }
+
+    private fun addProfileSheet() {
+        val priv = privateWindow
+        val fields = listOf(
+            "Full name" to (InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PERSON_NAME),
+            "Email" to (InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS),
+            "Phone" to InputType.TYPE_CLASS_PHONE,
+            "Street address" to InputType.TYPE_CLASS_TEXT,
+            "City" to InputType.TYPE_CLASS_TEXT,
+            "State / Region" to InputType.TYPE_CLASS_TEXT,
+            "ZIP / Postal code" to InputType.TYPE_CLASS_TEXT,
+            "Country" to InputType.TYPE_CLASS_TEXT,
+            "Company (optional)" to InputType.TYPE_CLASS_TEXT
+        ).map { (labelText, type) ->
+            GloamUi.labeledField(this, labelText, labelText, "", type, priv)
+        }
+        val edits = fields.map { it.second }
+        openSheet(
+            title = getString(R.string.add_details),
+            footer = { footer ->
+                footer.addView(
+                    GloamUi.primaryButton(this, getString(R.string.save), priv) {
+                        val name = edits[0].text.toString().trim()
+                        val email = edits[1].text.toString().trim()
+                        val phone = edits[2].text.toString().trim()
+                        if (name.isBlank() && email.isBlank() && phone.isBlank()) {
+                            toast(getString(R.string.details_missing_fields))
+                        } else {
+                            val profile = Vault.Profile(
+                                name = name,
+                                email = email,
+                                phone = phone,
+                                address = edits[3].text.toString().trim(),
+                                city = edits[4].text.toString().trim(),
+                                state = edits[5].text.toString().trim(),
+                                zip = edits[6].text.toString().trim(),
+                                country = edits[7].text.toString().trim(),
+                                company = edits[8].text.toString().trim()
+                            )
+                            if (vault.addProfile(profile)) {
+                                closeSheet()
+                                toast(getString(R.string.details_saved))
+                                refreshActivePanel()
+                            } else {
+                                toast(getString(R.string.details_save_failed))
+                            }
+                        }
+                    }
+                )
+            }
+        ) { body ->
+            fields.forEach { body.addView(it.first) }
+        }
+    }
+
+    /** Labelled read-only detail line used by the vault detail sheets. */
+    private fun detailRow(labelText: String, value: String, mono: Boolean = false): View {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = GloamUi.dp(this@MainActivity, 12) }
+        }
+        wrap.addView(
+            GloamUi.eyebrow(
+                this, labelText,
+                if (privateWindow) GloamUi.PRIVATE else GloamUi.BLUEPRINT
+            )
+        )
+        wrap.addView(
+            GloamUi.text(
+                this, value, 14f, GloamUi.TEXT,
+                if (mono) GloamUi.MONO_FAMILY else GloamUi.BODY_FAMILY, 500, 4
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = GloamUi.dp(this@MainActivity, 4) }
+            }
+        )
+        return wrap
     }
 
     // ------------------------------------------------------------------ sync
 
     private fun showSync() {
-        val layout = dialogBody()
-        layout.addView(infoText(getString(R.string.sync_intro)))
-
-        if (prefs.isPaired) {
-            layout.addView(TextView(this).apply {
-                text = getString(R.string.sync_paired, prefs.serverName.ifBlank { prefs.serverHost }) +
-                    "\n" + getString(R.string.sync_last, if (prefs.lastSyncAt > 0) timeAgo(prefs.lastSyncAt) else "never")
-                setTextColor(Color.parseColor("#3DDC97"))
-                textSize = 13f
-                setPadding(0, dp(8), 0, dp(10))
-            })
+        openPanelTab(getString(R.string.sync_title), "gloam://sync") {
+            val (scroll, body) = panelScroll()
+            val priv = privateWindow
+            body.addView(panelHeader(getString(R.string.sync_title), getString(R.string.sync_intro)))
+            if (prefs.isPaired) {
+                body.addView(
+                    sheetNote(
+                        getString(R.string.sync_paired, prefs.serverName.ifBlank { prefs.serverHost }) +
+                            "\n" + getString(
+                                R.string.sync_last,
+                                if (prefs.lastSyncAt > 0) timeAgo(prefs.lastSyncAt) else "never"
+                            ),
+                        R.drawable.ic_sync, GloamUi.SIGNAL
+                    )
+                )
+            }
+            val (_, host) = GloamUi.labeledField(
+                this, getString(R.string.sync_host_hint), getString(R.string.sync_host_hint),
+                prefs.serverHost,
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI, priv
+            )
+            body.addView(host.parent as View)
+            val (_, port) = GloamUi.labeledField(
+                this, getString(R.string.sync_port_hint), getString(R.string.sync_port_hint),
+                prefs.serverPort.toString(), InputType.TYPE_CLASS_NUMBER, priv
+            )
+            body.addView(port.parent as View)
+            if (prefs.isPaired) {
+                body.addView(
+                    GloamUi.primaryButton(this, getString(R.string.sync_now), priv) {
+                        syncNow(host.text.toString(), port.text.toString())
+                    }
+                )
+                body.addView(
+                    GloamUi.dangerButton(this, getString(R.string.sync_forget)) {
+                        prefs.clearPairing()
+                        toast(getString(R.string.sync_forget_toast))
+                        refreshActivePanel()
+                    }
+                )
+            } else {
+                val (_, code) = GloamUi.labeledField(
+                    this, getString(R.string.sync_code_hint), getString(R.string.sync_code_hint),
+                    "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, priv, mono = true
+                )
+                body.addView(code.parent as View)
+                body.addView(
+                    GloamUi.primaryButton(this, getString(R.string.sync_pair), priv) {
+                        pairDevice(host.text.toString(), port.text.toString(), code.text.toString())
+                    }
+                )
+            }
+            scroll
         }
-
-        val host = field(getString(R.string.sync_host_hint), prefs.serverHost, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
-        val port = field(getString(R.string.sync_port_hint), prefs.serverPort.toString(), InputType.TYPE_CLASS_NUMBER)
-        val code = field(getString(R.string.sync_code_hint), inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS)
-        code.visibility = if (prefs.isPaired) View.GONE else View.VISIBLE
-        layout.addView(host)
-        layout.addView(port)
-        layout.addView(code)
-
-        val builder = AlertDialog.Builder(this)
-            .setTitle(R.string.sync_title)
-            .setView(scrollDialogView(layout))
-        if (prefs.isPaired) {
-            builder.setPositiveButton(R.string.sync_now) { _, _ ->
-                syncNow(host.text.toString(), port.text.toString())
-            }
-            builder.setNeutralButton(R.string.sync_forget) { _, _ ->
-                prefs.clearPairing()
-                toast("Device forgotten. Pair again with a new code.")
-            }
-            builder.setNegativeButton(android.R.string.cancel, null)
-        } else {
-            builder.setPositiveButton(R.string.sync_pair) { _, _ ->
-                pairDevice(host.text.toString(), port.text.toString(), code.text.toString())
-            }
-            builder.setNegativeButton(android.R.string.cancel, null)
-        }
-        builder.show()
     }
 
     private fun pairDevice(host: String, portText: String, code: String) {
@@ -1484,6 +2250,7 @@ open class MainActivity : Activity() {
                     if (addedBm + addedH > 0) {
                         toast("Pulled $addedBm bookmarks · $addedH history items")
                     }
+                    refreshActivePanel()
                 }
             } catch (e: SyncClient.SyncException) {
                 runOnUiThread { toast(e.message ?: "Pairing failed") }
@@ -1523,6 +2290,7 @@ open class MainActivity : Activity() {
                             result.receivedBookmarks, result.receivedHistory
                         )
                     )
+                    refreshActivePanel()
                 }
             } catch (e: SyncClient.SyncException) {
                 runOnUiThread { toast(e.message ?: "Sync failed") }
@@ -1533,79 +2301,140 @@ open class MainActivity : Activity() {
     // -------------------------------------------------------------- settings
 
     private fun showSettings() {
-        val layout = dialogBody()
-        layout.addView(label("Homepage"))
-        val home = field("Homepage (optional)", prefs.homePage, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
-        layout.addView(home)
-        layout.addView(label("Search engine"))
-        val engines = arrayOf("Google", "DuckDuckGo", "Brave Search", "Bing", "Startpage", "Wikipedia")
-        val engineValues = arrayOf("google", "duckduckgo", "brave", "bing", "startpage", "wikipedia")
-        val current = engineValues.indexOf(prefs.searchEngine).coerceAtLeast(0)
-        val engineGroup = RadioGroup(this)
-        engines.forEachIndexed { i, name ->
-            engineGroup.addView(RadioButton(this).apply {
-                id = i
-                text = name
-                isChecked = i == current
-                setTextColor(Color.parseColor("#E8EDF3"))
-                textSize = 14f
-            })
-        }
-        layout.addView(engineGroup)
+        openPanelTab(getString(R.string.settings), "gloam://settings") {
+            val (scroll, body) = panelScroll()
+            val priv = privateWindow
+            val accent = if (priv) GloamUi.PRIVATE else GloamUi.BLUEPRINT
+            body.addView(panelHeader(getString(R.string.settings), getString(R.string.tagline)))
 
-        val shields = Switch(this).apply {
-            text = "Block ads & trackers"
-            isChecked = prefs.shieldsEnabled
-            setTextColor(Color.parseColor("#E8EDF3"))
-            setPadding(0, dp(14), 0, 0)
-        }
-        layout.addView(shields)
-        val autoUpdate = Switch(this).apply {
-            text = getString(R.string.update_settings_auto)
-            isChecked = prefs.autoCheckUpdates
-            setTextColor(Color.parseColor("#E8EDF3"))
-            setPadding(0, dp(14), 0, 0)
-        }
-        layout.addView(autoUpdate)
-        layout.addView(infoText(getString(R.string.update_settings_auto_desc)))
-
-        val importBtn = actionRowButton(getString(R.string.import_from_browser))
-        val vaultBtn = actionRowButton("Passwords & autofill details")
-        val checkNow = actionRowButton(getString(R.string.check_updates))
-        layout.addView(label("Data & updates"))
-        layout.addView(importBtn)
-        layout.addView(vaultBtn)
-        layout.addView(checkNow)
-
-        fun saveFields() {
-            prefs.homePage = home.text.toString()
-            prefs.shieldsEnabled = shields.isChecked
-            prefs.autoCheckUpdates = autoUpdate.isChecked
-            val sel = engineGroup.checkedRadioButtonId
-            if (sel >= 0) prefs.searchEngine = engineValues[sel]
-        }
-
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(R.string.settings)
-            .setView(scrollDialogView(layout))
-            .setPositiveButton(android.R.string.ok) { _, _ ->
-                saveFields()
-                toast("Settings saved")
+            // Homepage (saved when the field loses focus).
+            val (_, homeField) = GloamUi.labeledField(
+                this, getString(R.string.settings_homepage),
+                getString(R.string.settings_homepage_hint), prefs.homePage,
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI, priv
+            )
+            homeField.setOnFocusChangeListener { _, hasFocus ->
+                if (!hasFocus) prefs.homePage = homeField.text.toString().trim()
             }
-            .setNegativeButton(android.R.string.cancel, null)
-            .create()
-        importBtn.setOnClickListener { saveFields(); dialog.dismiss(); showImportHub() }
-        vaultBtn.setOnClickListener { saveFields(); dialog.dismiss(); showVault() }
-        checkNow.setOnClickListener { saveFields(); dialog.dismiss(); checkForUpdates(silent = false) }
-        dialog.show()
+            body.addView(homeField.parent as View)
+
+            // Search engine — tap a row to choose; saved immediately.
+            body.addView(sheetSection(getString(R.string.settings_search)))
+            val engines = arrayOf("Google", "DuckDuckGo", "Brave Search", "Bing", "Startpage", "Wikipedia")
+            val engineValues = arrayOf("google", "duckduckgo", "brave", "bing", "startpage", "wikipedia")
+            engines.forEachIndexed { i, name ->
+                val value = engineValues[i]
+                val selected = value == prefs.searchEngine
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    isClickable = true
+                    isFocusable = true
+                    setBackgroundResource(R.drawable.gloam_row)
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(8) }
+                    setOnClickListener {
+                        prefs.searchEngine = value
+                        refreshActivePanel()
+                    }
+                }
+                row.addView(GloamUi.text(this, name, 14f, GloamUi.TEXT, weight = 600).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                row.addView(View(this).apply {
+                    setBackgroundResource(R.drawable.gloam_radio_dot)
+                    isSelected = selected
+                    layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+                        marginStart = dp(12)
+                    }
+                })
+                body.addView(row)
+            }
+
+            // Toggles — saved immediately.
+            body.addView(
+                GloamUi.switchRow(
+                    this, getString(R.string.settings_shields),
+                    getString(R.string.settings_shields_desc), prefs.shieldsEnabled, priv
+                ) { prefs.shieldsEnabled = it }
+            )
+            body.addView(
+                GloamUi.switchRow(
+                    this, getString(R.string.update_settings_auto),
+                    getString(R.string.update_settings_auto_desc), prefs.autoCheckUpdates, priv
+                ) { prefs.autoCheckUpdates = it }
+            )
+            body.addView(
+                GloamUi.switchRow(
+                    this, getString(R.string.force_dark),
+                    getString(R.string.force_dark_desc), prefs.forceDark, priv
+                ) {
+                    prefs.forceDark = it
+                    applyForceDarkToTabs()
+                }
+            )
+
+            // Data & updates.
+            body.addView(sheetSection(getString(R.string.settings_data)))
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_import, getString(R.string.import_from_browser),
+                    accentHex = accent, chevron = true) { showImportHub() }
+            )
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_vault, getString(R.string.settings_vault),
+                    accentHex = if (priv) GloamUi.PRIVATE else GloamUi.VIOLET, chevron = true) { showVault() }
+            )
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_update, getString(R.string.check_updates),
+                    accentHex = if (priv) GloamUi.PRIVATE else GloamUi.SIGNAL, chevron = true) {
+                    checkForUpdates(silent = false)
+                }
+            )
+            scroll
+        }
     }
 
     private fun showAbout() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.about)
-            .setMessage(getString(R.string.about_body) + "\n\n" + getString(R.string.credit) + " · © 2026")
-            .setPositiveButton(android.R.string.ok, null)
-            .show()
+        openPanelTab(getString(R.string.about), "gloam://about") {
+            val (scroll, body) = panelScroll()
+            body.addView(panelHeader("Gloam", getString(R.string.tagline)))
+
+            // Version pill.
+            val versionPill = GloamUi.text(
+                this, "v$versionNameValue", 11f,
+                if (privateWindow) GloamUi.PRIVATE else GloamUi.BLUEPRINT,
+                GloamUi.MONO_FAMILY, 700
+            ).apply {
+                setBackgroundResource(R.drawable.gloam_pill_private)
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(14) }
+            }
+            body.addView(versionPill)
+
+            body.addView(sheetNote(getString(R.string.about_body), R.drawable.ic_info))
+            body.addView(sheetNote(getString(R.string.about_privacy_desc), R.drawable.ic_shield, GloamUi.SIGNAL))
+            body.addView(sheetNote(getString(R.string.about_sync_desc), R.drawable.ic_sync))
+            body.addView(sheetNote(getString(R.string.about_architecture_desc), R.drawable.ic_bookmark, GloamUi.WARNING))
+
+            body.addView(
+                GloamUi.text(
+                    this, getString(R.string.credit) + " · © 2026", 11.5f,
+                    GloamUi.TEXT_MUTED, gravity = Gravity.CENTER
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(16) }
+                }
+            )
+            scroll
+        }
     }
 
     // --------------------------------------------------------------- updates
@@ -1648,33 +2477,58 @@ open class MainActivity : Activity() {
     }
 
     private fun showUpdatePrompt(info: UpdateClient.UpdateInfo) {
-        val container = dialogBody()
-        container.addView(TextView(this).apply {
-            text = getString(R.string.update_message, info.version)
-            setTextColor(Color.parseColor("#E8EDF3"))
-            textSize = 14f
-        })
-        val notes = info.notes.trim()
-        if (notes.isNotBlank()) {
-            container.addView(TextView(this).apply {
-                text = getString(R.string.update_whats_new)
-                setTextColor(Color.parseColor("#7D8A99"))
-                textSize = 11f
-                setPadding(0, dp(12), 0, dp(4))
-            })
-            container.addView(TextView(this).apply {
-                text = notes
-                setTextColor(Color.parseColor("#A9B6C5"))
-                textSize = 13f
-                setLineSpacing(0f, 1.15f)
-            })
+        val priv = privateWindow
+        openSheet(
+            title = getString(R.string.update_available),
+            subtitle = getString(R.string.update_message, info.version),
+            footer = { footer ->
+                footer.addView(
+                    GloamUi.primaryButton(this, getString(R.string.update_now), priv, iconRes = R.drawable.ic_update) {
+                        closeSheet()
+                        downloadAndInstall(info)
+                    }
+                )
+                footer.addView(
+                    GloamUi.outlineButton(this, getString(R.string.update_later), priv) {
+                        prefs.dismissedUpdateTag = info.tag
+                        closeSheet()
+                    }
+                )
+            }
+        ) { body ->
+            val hero = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = GloamUi.dp(this@MainActivity, 14) }
+            }
+            hero.addView(
+                GloamUi.iconBubble(
+                    this, R.drawable.ic_update,
+                    if (priv) GloamUi.PRIVATE else GloamUi.SIGNAL, 46, 22, 16
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = GloamUi.dp(this@MainActivity, 13) }
+                }
+            )
+            hero.addView(
+                GloamUi.text(this, "v${info.version}", 18f, GloamUi.TEXT, GloamUi.DISPLAY_FAMILY, 700).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+            )
+            body.addView(hero)
+            val notes = info.notes.trim()
+            if (notes.isNotBlank()) {
+                body.addView(sheetSection(getString(R.string.update_whats_new)))
+                body.addView(sheetNote(notes, R.drawable.ic_info))
+            } else {
+                body.addView(sheetNote(getString(R.string.update_note_missing), R.drawable.ic_info))
+            }
         }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.update_available)
-            .setView(scrollDialogView(container))
-            .setPositiveButton(R.string.update_now) { _, _ -> downloadAndInstall(info) }
-            .setNegativeButton(R.string.update_later) { _, _ -> prefs.dismissedUpdateTag = info.tag }
-            .show()
     }
 
     private fun downloadAndInstall(info: UpdateClient.UpdateInfo) {
@@ -1683,28 +2537,25 @@ open class MainActivity : Activity() {
             max = 100
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(dp(20), dp(8), dp(20), dp(8)) }
+                dp(6)
+            ).apply { topMargin = dp(10); bottomMargin = dp(6) }
         }
-        val label = TextView(this).apply {
-            text = getString(R.string.update_downloading, 0)
-            setTextColor(Color.parseColor("#A9B6C5"))
-            textSize = 13f
-            setPadding(dp(20), dp(12), dp(20), 0)
-        }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(R.string.update_available)
-            .setView(LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(label)
-                addView(progressBar)
-            })
-            .setCancelable(false)
-            .setNegativeButton(R.string.update_cancel) { d, _ ->
-                cancelled.set(true)
-                d.dismiss()
+        val label = GloamUi.text(this, getString(R.string.update_downloading, 0), 13f, GloamUi.TEXT_SECONDARY)
+        openSheet(
+            title = getString(R.string.update_available),
+            subtitle = getString(R.string.update_message, info.version),
+            footer = { footer ->
+                footer.addView(
+                    GloamUi.outlineButton(this, getString(R.string.update_cancel), privateWindow) {
+                        cancelled.set(true)
+                        closeSheet()
+                    }
+                )
             }
-            .show()
+        ) { body ->
+            body.addView(label)
+            body.addView(progressBar)
+        }
 
         val safeName = info.apkName.ifBlank { "Gloam-update.apk" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val dest = File(filesDir, "updates/$safeName")
@@ -1717,17 +2568,17 @@ open class MainActivity : Activity() {
                     }
                 }) { cancelled.get() }
                 runOnUiThread {
-                    dialog.dismiss()
+                    closeSheet()
                     installApk(file)
                 }
             } catch (e: UpdateClient.UpdateException) {
                 runOnUiThread {
-                    dialog.dismiss()
+                    closeSheet()
                     if (e.message != "cancelled") toast(e.message ?: "Update failed.")
                 }
             } catch (_: Exception) {
                 runOnUiThread {
-                    dialog.dismiss()
+                    closeSheet()
                     toast("Update failed.")
                 }
             }
@@ -1755,108 +2606,152 @@ open class MainActivity : Activity() {
             .onFailure { toast("Could not open the installer.") }
     }
 
-    // ------------------------------------------------------------ UI helpers
+    // ---------------------------------------------------------- sheet system
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+    private fun dp(value: Int): Int = GloamUi.dp(this, value)
 
-    private fun dialogBody(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(20), dp(8), dp(20), dp(4))
-        layoutParams = ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-    }
+    /**
+     * Opens the shared bottom sheet. [body] fills the scrollable content,
+     * [footer] (optional) adds pinned action buttons. The sheet is capped at
+     * ~72% of the screen height, centres on wide screens and rides above the
+     * keyboard because the root already applies IME insets.
+     */
+    private fun openSheet(
+        title: String,
+        subtitle: String? = null,
+        footer: ((LinearLayout) -> Unit)? = null,
+        body: (LinearLayout) -> Unit
+    ) {
+        sheetTitle.text = title
+        if (subtitle.isNullOrBlank()) {
+            sheetSubtitle.visibility = View.GONE
+            sheetSubtitle.text = ""
+        } else {
+            sheetSubtitle.visibility = View.VISIBLE
+            sheetSubtitle.text = subtitle
+        }
 
-    private fun scrollDialogView(view: View): ScrollView = ScrollView(this).apply {
-        isFillViewport = false
-        addView(view, ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-    }
+        sheetBody.removeAllViews()
+        body(sheetBody)
+        sheetFooter.removeAllViews()
+        if (footer == null) {
+            sheetFooter.visibility = View.GONE
+        } else {
+            sheetFooter.visibility = View.VISIBLE
+            footer(sheetFooter)
+        }
 
-    private fun infoText(text: String): TextView = TextView(this).apply {
-        this.text = text
-        setTextColor(Color.parseColor("#A9B6C5"))
-        textSize = 13f
-        setLineSpacing(0f, 1.2f)
-        setPadding(0, dp(2), 0, dp(10))
-    }
+        // Centre and width-cap the panel on tablets / wide windows.
+        val avail = if (root.width > 0) root.width else resources.displayMetrics.widthPixels
+        val maxW = minOf(avail, GloamUi.dp(this, 560))
+        val panelLp = sheetPanel.layoutParams as FrameLayout.LayoutParams
+        panelLp.width = maxW
+        panelLp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        sheetPanel.layoutParams = panelLp
 
-    private fun label(text: String): TextView = TextView(this).apply {
-        this.text = text
-        setTextColor(Color.parseColor("#A9B6C5"))
-        textSize = 12f
-        setPadding(0, dp(8), 0, dp(4))
-    }
+        // Reset the scroll height, then cap it once the body has been measured.
+        val scrollLp = sheetScroll.layoutParams
+        scrollLp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+        sheetScroll.layoutParams = scrollLp
 
-    private fun field(
-        hint: String,
-        value: String = "",
-        inputType: Int = InputType.TYPE_CLASS_TEXT
-    ): EditText = EditText(this).apply {
-        this.hint = hint
-        setText(value)
-        this.inputType = inputType
-        isSingleLine = true
-        setTextColor(Color.parseColor("#E8EDF3"))
-        setHintTextColor(Color.parseColor("#7D8A99"))
-        textSize = 14f
-        setBackgroundResource(R.drawable.gloam_field)
-        setPadding(dp(12), dp(10), dp(12), dp(10))
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(8) }
-    }
+        sheetOpen = true
+        sheetRoot.visibility = View.VISIBLE
+        sheetRoot.isClickable = true
+        sheetScrim.animate().cancel()
+        sheetPanel.animate().cancel()
+        sheetScrim.alpha = 0f
+        sheetPanel.alpha = 0f
+        sheetPanel.translationY = GloamUi.dp(this, 56).toFloat()
+        sheetScrim.animate().alpha(1f).setDuration(160).start()
+        sheetPanel.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(210)
+            .setInterpolator(android.view.animation.DecelerateInterpolator())
+            .start()
 
-    private fun actionRowButton(text: String): Button = Button(this).apply {
-        this.text = text
-        isAllCaps = false
-        gravity = Gravity.START or Gravity.CENTER_VERTICAL
-        setTextColor(Color.parseColor("#E8EDF3"))
-        textSize = 14f
-        setBackgroundResource(R.drawable.gloam_row)
-        setPadding(dp(14), dp(12), dp(14), dp(12))
-        minHeight = 0
-        minimumHeight = 0
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(8) }
-    }
-
-    private fun twoLineAdapter(rows: List<Pair<String, String>>): BaseAdapter {
-        return object : BaseAdapter() {
-            override fun getCount(): Int = rows.size
-            override fun getItem(position: Int): Any = rows[position]
-            override fun getItemId(position: Int): Long = position.toLong()
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-                val view = convertView ?: layoutInflater.inflate(
-                    android.R.layout.simple_list_item_2, parent, false
-                )
-                val text1 = view.findViewById<TextView>(android.R.id.text1)
-                val text2 = view.findViewById<TextView>(android.R.id.text2)
-                text1.text = rows[position].first
-                text1.setTextColor(Color.parseColor("#E8EDF3"))
-                text1.textSize = 15f
-                text1.maxLines = 2
-                text1.ellipsize = TextUtils.TruncateAt.END
-                text2.text = rows[position].second
-                text2.setTextColor(Color.parseColor("#A9B6C5"))
-                text2.textSize = 12f
-                text2.maxLines = 2
-                text2.ellipsize = TextUtils.TruncateAt.END
-                return view
+        sheetScroll.post {
+            val bodyHeight = sheetBody.height
+            val maxScroll = (resources.displayMetrics.heightPixels * 0.72f).toInt()
+            if (bodyHeight > maxScroll && maxScroll > 0) {
+                val lp = sheetScroll.layoutParams
+                lp.height = maxScroll
+                sheetScroll.layoutParams = lp
             }
         }
     }
 
+    private fun closeSheet() {
+        if (!sheetOpen) return
+        sheetOpen = false
+        hideKeyboard()
+        sheetScrim.animate().cancel()
+        sheetPanel.animate().cancel()
+        sheetScrim.animate().alpha(0f).setDuration(130).start()
+        sheetPanel.animate()
+            .alpha(0f)
+            .translationY(GloamUi.dp(this, 56).toFloat())
+            .setDuration(150)
+            .withEndAction {
+                if (!sheetOpen) {
+                    sheetRoot.visibility = View.GONE
+                    sheetRoot.isClickable = false
+                    sheetPanel.alpha = 1f
+                    sheetPanel.translationY = 0f
+                    sheetScrim.alpha = 1f
+                }
+            }
+            .start()
+    }
+
+    /** Uppercase micro-section label inside a sheet body. */
+    private fun sheetSection(text: String): TextView =
+        GloamUi.eyebrow(this, text, if (privateWindow) GloamUi.PRIVATE else GloamUi.BLUEPRINT).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = GloamUi.dp(this@MainActivity, 6)
+                bottomMargin = GloamUi.dp(this@MainActivity, 8)
+            }
+        }
+
+    /** Soft explainer note inside a sheet body. */
+    private fun sheetNote(text: String, iconRes: Int = 0, accent: String? = null): View =
+        GloamUi.note(
+            this, text,
+            accent ?: if (privateWindow) GloamUi.PRIVATE else GloamUi.BLUEPRINT,
+            iconRes
+        )
+
     // ----------------------------------------------------------------- utils
 
-    private fun toast(message: String) =
-        runOnUiThread { Toast.makeText(this, message, Toast.LENGTH_SHORT).show() }
+    /** Custom snackbar pill (replaces the stock Toast). */
+    private fun toast(message: String) = runOnUiThread {
+        snackText.text = message
+        snack.visibility = View.VISIBLE
+        snack.animate().cancel()
+        snack.alpha = 0f
+        snack.translationY = GloamUi.dp(this, 12).toFloat()
+        snack.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(170)
+            .setInterpolator(android.view.animation.DecelerateInterpolator())
+            .start()
+        snackHide?.let { snackHandler.removeCallbacks(it) }
+        val hide = Runnable {
+            snack.animate().cancel()
+            snack.animate()
+                .alpha(0f)
+                .translationY(GloamUi.dp(this, 8).toFloat())
+                .setDuration(190)
+                .withEndAction { if (!sheetOpen || snack.alpha == 0f) snack.visibility = View.GONE }
+                .start()
+        }
+        snackHide = hide
+        snackHandler.postDelayed(hide, 2400)
+    }
 
     private fun timeAgo(epochSeconds: Long): String {
         val delta = System.currentTimeMillis() / 1000 - epochSeconds
@@ -1869,10 +2764,154 @@ open class MainActivity : Activity() {
         }
     }
 
+    // ------------------------------------------------- legacy dialog helpers
+    // These back the flows that have not yet been migrated to the bottom-sheet
+    // / panel-tab system. They are being replaced incrementally; new UI should
+    // use openSheet / openPanelTab and the GloamUi factories.
+
+    @Suppress("DEPRECATION")
+    private fun dialogBody(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(20), dp(8), dp(20), dp(4))
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun scrollDialogView(view: View): ScrollView = ScrollView(this).apply {
+        isFillViewport = false
+        addView(view, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun infoText(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(Color.parseColor(GloamUi.TEXT_SECONDARY))
+        textSize = 13f
+        setLineSpacing(0f, 1.2f)
+        setPadding(0, dp(2), 0, dp(10))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun label(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(Color.parseColor(GloamUi.TEXT_SECONDARY))
+        textSize = 12f
+        setPadding(0, dp(8), 0, dp(4))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun field(
+        hint: String,
+        value: String = "",
+        inputType: Int = InputType.TYPE_CLASS_TEXT
+    ): EditText = EditText(this).apply {
+        this.hint = hint
+        setText(value)
+        this.inputType = inputType
+        isSingleLine = true
+        setTextColor(Color.parseColor(GloamUi.TEXT))
+        setHintTextColor(Color.parseColor(GloamUi.TEXT_MUTED))
+        textSize = 14f
+        setBackgroundResource(R.drawable.gloam_field)
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun actionRowButton(text: String): Button = Button(this).apply {
+        this.text = text
+        isAllCaps = false
+        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        setTextColor(Color.parseColor(GloamUi.TEXT))
+        textSize = 14f
+        setBackgroundResource(R.drawable.gloam_row)
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        minHeight = 0
+        minimumHeight = 0
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun twoLineAdapter(rows: List<Pair<String, String>>): BaseAdapter {
+        return object : BaseAdapter() {
+            override fun getCount(): Int = rows.size
+            override fun getItem(position: Int): Any = rows[position]
+            override fun getItemId(position: Int): Long = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val view = convertView ?: layoutInflater.inflate(
+                    android.R.layout.simple_list_item_2, parent, false
+                )
+                val text1 = view.findViewById<TextView>(android.R.id.text1)
+                val text2 = view.findViewById<TextView>(android.R.id.text2)
+                text1.text = rows[position].first
+                text1.setTextColor(Color.parseColor(GloamUi.TEXT))
+                text1.textSize = 15f
+                text1.maxLines = 2
+                text1.ellipsize = TextUtils.TruncateAt.END
+                text2.text = rows[position].second
+                text2.setTextColor(Color.parseColor(GloamUi.TEXT_SECONDARY))
+                text2.textSize = 12f
+                text2.maxLines = 2
+                text2.ellipsize = TextUtils.TruncateAt.END
+                return view
+            }
+        }
+    }
+
     companion object {
         private const val REQUEST_IMPORT_FILE = 4101
-        private val NORMAL_BG = Color.parseColor("#070A0F")
-        private val PRIVATE_BG = Color.parseColor("#0A0C1A")
-        private val PRIVATE_SURFACE = Color.parseColor("#12172B")
+        private val NORMAL_BG = Color.parseColor(GloamUi.BG)
+        private val PRIVATE_BG = Color.parseColor(GloamUi.PRIVATE_BG)
+        private val PRIVATE_SURFACE = Color.parseColor(GloamUi.PRIVATE_SURFACE)
+
+        /**
+         * Reader-mode script: picks the densest text container on the page and
+         * re-renders it as a clean, single-column reading view. Text-only by
+         * design so it is safe across sites; exiting reloads the original URL.
+         */
+        private val READER_JS = """
+(function () {
+  try {
+    function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+    function textLen(el){ return (el.innerText || '').trim().length; }
+    var best = null, bestScore = 0;
+    var nodes = document.querySelectorAll('article, main, [role="main"], section, div');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var len = textLen(el);
+      if (len < 300) continue;
+      var links = el.querySelectorAll('a').length;
+      var density = len / (links + 1);
+      if (density > bestScore) { bestScore = density; best = el; }
+    }
+    var content = best || document.body;
+    var raw = content.innerText || '';
+    var paras = raw.split(/\n+/).map(function(p){ return p.trim(); })
+                   .filter(function(p){ return p.length > 30; });
+    if (paras.length === 0) paras = [raw.trim()];
+    var title = document.title || '';
+    var bodyHtml = paras.map(function(p){ return '<p>' + esc(p) + '</p>'; }).join('');
+    document.body.innerHTML =
+      '<style>body{margin:0;background:#0F1620;color:#E8EDF3;font:17px/1.75 Georgia,serif;}' +
+      'main{max-width:680px;margin:0 auto;padding:30px 20px 70px;}' +
+      'h1{font-size:26px;line-height:1.25;margin:0 0 20px;letter-spacing:-0.02em;}' +
+      'p{margin:0 0 18px;}</style>' +
+      '<main><h1>' + esc(title) + '</h1>' + bodyHtml + '</main>';
+    window.scrollTo(0, 0);
+  } catch (e) {}
+})();
+"""
     }
 }

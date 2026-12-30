@@ -25,10 +25,10 @@
     <string name="settings">Settings</string>
     <string name="about">About Gloam</string>
     <string name="clear_history">Clear history</string>
-    <string name="no_bookmarks">No bookmarks yet. Tap the menu and choose “Bookmark this page”.</string>
+    <string name="no_bookmarks">No bookmarks yet. Open a page and use Bookmark this page from the menu.</string>
     <string name="no_history">No history yet.</string>
-    <string name="private_mode_on">Private tab — not recorded, never synced</string>
-    <string name="private_window_on">Private window — not recorded, never synced</string>
+    <string name="private_mode_on">Private tab · not recorded, never synced</string>
+    <string name="private_window_on">Private window · not recorded, never synced</string>
     <string name="block_tracker">Blocked a tracker</string>
     <string name="new_private_tab">New private tab</string>
     <string name="new_private_window">New private window</string>
@@ -47,13 +47,79 @@
     <string name="private_home">Private home</string>
     <string name="tab_active">Active</string>
     <string name="tab_private">Private</string>
+    <string name="gloam_panel">Gloam</string>
     <string name="close_tab_switcher">Close tabs</string>
     <plurals name="tabs_open">
         <item quantity="one">%1$d tab open</item>
         <item quantity="other">%1$d tabs open</item>
     </plurals>
 
-    <!-- Sync -->
+    <!-- Sheets -->
+    <string name="sheet_close">Close</string>
+    <string name="sheet_done">Done</string>
+    <string name="sheet_cancel">Cancel</string>
+    <string name="save">Save</string>
+    <string name="settings_saved">Settings saved</string>
+    <string name="confirm_clear_history">Delete all browsing history on this device?</string>
+    <string name="history_cleared">History cleared</string>
+    <string name="bookmark_saved">Bookmark saved</string>
+    <string name="bookmark_exists">Already bookmarked</string>
+    <string name="bookmark_removed">Bookmark removed</string>
+    <string name="login_removed">Login removed</string>
+    <string name="details_removed">Details removed</string>
+    <string name="vault_updated">Could not update vault</string>
+    <string name="open_a_page_first">Open a page first</string>
+    <string name="login_saved">Login saved in encrypted vault</string>
+    <string name="details_saved">Details saved in encrypted vault</string>
+    <string name="login_save_failed">Could not save that login</string>
+    <string name="details_save_failed">Could not save those details</string>
+    <string name="login_missing_fields">Enter a site, username and password</string>
+    <string name="details_missing_fields">Enter at least a name, email or phone</string>
+    <string name="no_logins_yet">No saved logins yet. Import a password CSV/JSON or add one manually.</string>
+    <string name="no_details_yet">No saved contact details yet. Import a CSV/JSON export or add details manually.</string>
+    <string name="remove">Remove</string>
+    <string name="remove_login">Remove login</string>
+    <string name="remove_details">Remove details</string>
+    <string name="show_password">Show password</string>
+    <string name="no_username">(no username)</string>
+    <string name="contact_details">Contact details</string>
+    <string name="saved_contact_details">Saved contact details</string>
+    <string name="vault_title">Passwords &amp; autofill</string>
+    <string name="vault_intro">Saved passwords and contact details are encrypted with a key held by Android Keystore. On matching normal pages Gloam shows a fill chip — tap it to fill; forms are never submitted automatically. Private windows never autofill.</string>
+    <string name="vault_note">Other browsers\' saved passwords cannot be read automatically on Android. Import an exported password CSV (Chrome/Edge/Brave) or JSON to bring them into this vault. Android\'s own autofill service (for example Google Password Manager) can also fill WebView login forms.</string>
+    <string name="import_intro">Bring bookmarks, history, passwords and contact/autofill details over from another browser. Android keeps other browsers\' saved data in private app storage, so Gloam can check shared system-browser data where a browser exposes it, and import an export file you choose.</string>
+    <string name="import_installed">Installed browsers</string>
+    <string name="import_none_found">No other browsers detected on this device.</string>
+    <string name="import_options">Import options</string>
+    <string name="import_from_file">Import from browser export file…</string>
+    <string name="import_shared_all">Check all browsers for shared bookmarks &amp; history</string>
+    <string name="import_note">Export files supported: bookmarks HTML (Chrome, Edge, Firefox, Samsung Internet, Brave…), Chrome/Firefox bookmarks JSON, Chrome/Edge password CSV, and CSV/JSON for history, passwords and contact details. Imported passwords and details are stored AES-256-GCM encrypted on this device (Android Keystore) and are never uploaded.</string>
+    <string name="import_checking">Checking %1$s shared data…</string>
+    <string name="import_reading">Reading export file…</string>
+    <string name="import_checking_shared">Checking shared browser data…</string>
+    <string name="import_done">Import complete</string>
+    <string name="import_failed">Import failed</string>
+    <string name="import_nothing">Nothing new to import.</string>
+    <string name="imported_prefix">Imported: </string>
+    <string name="import_new_bookmarks">%1$d new bookmarks</string>
+    <string name="import_new_history">%1$d new history items</string>
+    <string name="import_new_logins">%1$d new logins</string>
+    <string name="import_new_profiles">%1$d new contact details</string>
+    <string name="import_could_not_read">Could not read that export file.</string>
+    <string name="import_provider_fail">Could not read shared browser data from %1$s.</string>
+    <string name="import_system_fail">Could not read system browser data on this device.</string>
+    <string name="import_file_fail">No file picker is available.</string>
+    <string name="import_install_fail">Could not open the installer.</string>
+    <string name="import_update_fail">Update failed.</string>
+    <string name="import_no_picker">No file picker is available.</string>
+    <string name="import_autofill_hint">Open Android Settings → Passwords &amp; accounts → Autofill</string>
+    <string name="sync_forget_toast">Device forgotten. Pair again with a new code.</string>
+    <string name="sync_pair_first">Pair first with the code shown in Gloam on Windows</string>
+    <string name="sync_pair_fields">Enter the Windows host and the 12-character pairing code</string>
+    <string name="sync_paired_toast">Paired with %1$s</string>
+    <string name="sync_pull_toast">Pulled %1$d bookmarks · %2$d history items</string>
+
+    <!-- Sync (pairing / sync flow) -->
     <string name="sync_title">Sync with Gloam on Windows</string>
     <string name="sync_intro">Pair once with the code shown in Gloam on Windows (Settings → Device sync). Gloam then keeps bookmarks and history in sync over your local network. Private tabs and private windows are never synced.</string>
     <string name="sync_host_hint">Windows IP or host</string>
@@ -71,6 +137,7 @@
     <string name="about_body">Gloam is a privacy-first, ad-free browser built for architecture, developed by Ayush Gupta (© 2026). This Android build runs on the system WebView with local-network sync to Gloam on Windows. No account, no cloud, no telemetry.</string>
 
     <!-- Updates (the source is never shown or linked) -->
+    <string name="check_updates">Check for updates</string>
     <string name="update_available">Update available</string>
     <string name="update_message">A new version of Gloam (%1$s) is ready.</string>
     <string name="update_whats_new">What\'s new</string>
@@ -82,8 +149,47 @@
     <string name="update_allow_install">To finish, allow Gloam to install updates, then tap Update again.</string>
     <string name="update_settings_auto">Check for updates automatically</string>
     <string name="update_settings_auto_desc">Looks for a newer version when Gloam starts. You can update from the prompt.</string>
-    <string name="check_updates">Check for updates</string>
     <string name="update_checking">Checking for updates…</string>
     <string name="update_up_to_date">Gloam is up to date.</string>
     <string name="update_check_failed">Could not check for updates right now.</string>
+
+    <!-- Find in page -->
+    <string name="find_in_page">Find in page</string>
+    <string name="find_prev">Previous match</string>
+    <string name="find_next">Next match</string>
+    <string name="find_close">Close find</string>
+    <string name="find_no_matches">No matches</string>
+
+    <!-- Features -->
+    <string name="reader_mode">Reader mode</string>
+    <string name="reader_on">Reader mode on</string>
+    <string name="reader_off">Reader mode off</string>
+    <string name="downloads">Downloads</string>
+    <string name="no_downloads">No downloads yet.</string>
+    <string name="download_not_ready">That download isn\'t ready to open yet.</string>
+    <string name="download_open_failed">Could not open that download.</string>
+    <string name="print_page">Print…</string>
+    <string name="print_failed">Could not open print options.</string>
+    <string name="force_dark">Force dark for sites</string>
+    <string name="force_dark_desc">Darken websites that do not offer a dark theme.</string>
+    <string name="exit_reader_mode">Exit reader mode</string>
+    <string name="download_started">Downloading…</string>
+    <string name="download_complete">Download complete</string>
+    <string name="download_failed">Download failed</string>
+
+    <string name="settings_homepage">Homepage</string>
+    <string name="settings_homepage_hint">Homepage (optional)</string>
+    <string name="settings_search">Search engine</string>
+    <string name="settings_shields">Block ads &amp; trackers</string>
+    <string name="settings_shields_desc">Gloam Shield blocks ads, trackers and known malicious requests using local filter lists.</string>
+    <string name="settings_data">Data &amp; updates</string>
+    <string name="settings_vault">Passwords &amp; autofill details</string>
+    <string name="about_privacy">Privacy first</string>
+    <string name="about_privacy_desc">No account, no cloud, no telemetry. Bookmarks, history and the encrypted vault stay on this device unless you pair sync with your own Windows PC.</string>
+    <string name="about_sync">Local sync</string>
+    <string name="about_sync_desc">Pair once with a code to keep bookmarks and history in sync with Gloam on Windows over your local network. Private windows are never synced.</string>
+    <string name="about_architecture">Built for architecture</string>
+    <string name="about_architecture_desc">Architecture bangs, a calm Blue Hour interface and a quiet browsing shell — no ads, no noise.</string>
+    <string name="about_version">Version</string>
+    <string name="update_note_missing">No release notes were provided for this version.</string>
 </resources>

@@ -1038,6 +1038,18 @@ impl App {
         self.new_tab(true, None);
     }
 
+    /// Open an internal page (Settings, History, Bookmarks, About, …) in a
+    /// **new** tab, leaving the tab the user is currently on untouched. The new
+    /// tab becomes active. `show_internal` defers navigation until the new
+    /// tab's WebView2 controller is ready (it stores the page as pending).
+    pub fn open_internal_new_tab(&mut self, page: InternalPage) {
+        let private = self.active_tab().map(|tab| tab.private).unwrap_or(false);
+        self.new_tab(private, None);
+        if let Some(tab_id) = self.active_tab().map(|tab| tab.id) {
+            self.show_internal(tab_id, page);
+        }
+    }
+
     pub fn activate_tab(&mut self, index: usize) {
         if index >= self.tabs.len() {
             return;
@@ -2167,7 +2179,9 @@ impl App {
                     "shortcuts" => InternalPage::Settings { focus: Some("shortcuts") },
                     _ => return,
                 };
-                self.show_internal(tab_id, page);
+                // Browser activities open in their own tab so the page the user
+                // is reading is never replaced by Settings / History / About.
+                self.open_internal_new_tab(page);
             }
             "set-theme" => self.change_theme(&text_value("value")),
             "set-accent" => self.change_accent(&text_value("value")),
@@ -2580,9 +2594,7 @@ impl App {
                 None
             }
             Hit::Settings => {
-                if let Some(tab_id) = self.active_tab().map(|tab| tab.id) {
-                    self.show_internal(tab_id, InternalPage::Settings { focus: None });
-                }
+                self.open_internal_new_tab(InternalPage::Settings { focus: None });
                 None
             }
             Hit::Shield => {
@@ -2608,34 +2620,22 @@ impl App {
             CMD_NEW_TAB => self.new_tab(false, None),
             CMD_NEW_PRIVATE_TAB => self.new_private_tab(),
             CMD_BOOKMARKS => {
-                if let Some(tab_id) = self.active_tab().map(|tab| tab.id) {
-                    self.show_internal(tab_id, InternalPage::Start { focus: Some("bookmarks") });
-                }
+                self.open_internal_new_tab(InternalPage::Start { focus: Some("bookmarks") });
             }
             CMD_SETTINGS => {
-                if let Some(tab_id) = self.active_tab().map(|tab| tab.id) {
-                    self.show_internal(tab_id, InternalPage::Settings { focus: None });
-                }
+                self.open_internal_new_tab(InternalPage::Settings { focus: None });
             }
             CMD_HISTORY => {
-                if let Some(tab_id) = self.active_tab().map(|tab| tab.id) {
-                    self.show_internal(tab_id, InternalPage::Settings { focus: Some("history") });
-                }
+                self.open_internal_new_tab(InternalPage::Settings { focus: Some("history") });
             }
             CMD_RECIPES => {
-                if let Some(tab_id) = self.active_tab().map(|tab| tab.id) {
-                    self.show_internal(tab_id, InternalPage::Recipes);
-                }
+                self.open_internal_new_tab(InternalPage::Recipes);
             }
             CMD_ABOUT => {
-                if let Some(tab_id) = self.active_tab().map(|tab| tab.id) {
-                    self.show_internal(tab_id, InternalPage::About);
-                }
+                self.open_internal_new_tab(InternalPage::About);
             }
             CMD_CHECK_UPDATES => {
-                if let Some(tab_id) = self.active_tab().map(|tab| tab.id) {
-                    self.show_internal(tab_id, InternalPage::Settings { focus: Some("updates") });
-                }
+                self.open_internal_new_tab(InternalPage::Settings { focus: Some("updates") });
                 self.start_update_check(true);
             }
             CMD_TOGGLE_SHIELDS => self.toggle_shields(),
@@ -2701,9 +2701,7 @@ impl App {
             return true;
         }
         if ctrl && virtual_key == VK_OEM_COMMA {
-            if let Some(tab_id) = self.active_tab().map(|tab| tab.id) {
-                self.show_internal(tab_id, InternalPage::Settings { focus: None });
-            }
+            self.open_internal_new_tab(InternalPage::Settings { focus: None });
             return true;
         }
         if virtual_key == VK_F5 {

@@ -1,15 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Thin accent loading bar under the omnibox. -->
+<!-- Slim gradient loading bar (blueprint -> violet). -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:id="@android:id/background">
         <shape android:shape="rectangle">
-            <solid android:color="@color/gloam_surface" />
+            <solid android:color="@color/gloam_elevated" />
         </shape>
     </item>
     <item android:id="@android:id/progress">
         <clip>
             <shape android:shape="rectangle">
-                <solid android:color="@color/gloam_violet" />
+                <gradient
+                    android:angle="0"
+                    android:startColor="@color/gloam_blueprint"
+                    android:centerColor="@color/gloam_violet"
+                    android:endColor="@color/gloam_dusk" />
             </shape>
         </clip>
     </item>

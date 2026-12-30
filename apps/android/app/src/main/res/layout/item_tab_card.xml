@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- One open tab as a card in the tab switcher.
+<!-- One open tab as a card in the tab switcher: gradient preview tile,
+     monogram, state chips, close control, title and host.
      Developed by Ayush Gupta · © 2026 Ayush Gupta -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/tab_card"
@@ -9,7 +10,7 @@
     android:clickable="true"
     android:focusable="true"
     android:foreground="@drawable/gloam_card_ripple"
-    android:minHeight="154dp"
+    android:minHeight="176dp"
     android:orientation="vertical"
     android:padding="10dp">
 
@@ -17,17 +18,18 @@
     <FrameLayout
         android:id="@+id/tab_card_preview"
         android:layout_width="match_parent"
-        android:layout_height="64dp">
+        android:layout_height="88dp">
 
         <TextView
             android:id="@+id/tab_card_monogram"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
+            android:fontFamily="@font/sora"
             android:includeFontPadding="false"
             android:textColor="#F4F7FB"
-            android:textSize="26sp"
-            android:textStyle="bold" />
+            android:textFontWeight="700"
+            android:textSize="30sp" />
 
         <TextView
             android:id="@+id/tab_card_active"
@@ -36,14 +38,14 @@
             android:layout_gravity="top|start"
             android:background="@drawable/gloam_pill_active"
             android:includeFontPadding="false"
-            android:paddingStart="7dp"
-            android:paddingTop="2dp"
-            android:paddingEnd="7dp"
-            android:paddingBottom="3dp"
+            android:paddingStart="8dp"
+            android:paddingTop="3dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="4dp"
             android:text="@string/tab_active"
             android:textColor="#FFFFFF"
+            android:textFontWeight="800"
             android:textSize="9sp"
-            android:textStyle="bold"
             android:visibility="gone" />
 
         <LinearLayout
@@ -54,10 +56,10 @@
             android:background="@drawable/gloam_pill_private"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="6dp"
-            android:paddingTop="2dp"
-            android:paddingEnd="7dp"
-            android:paddingBottom="3dp"
+            android:paddingStart="7dp"
+            android:paddingTop="3dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="4dp"
             android:visibility="gone">
 
             <ImageView
@@ -70,22 +72,22 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="3dp"
+                android:layout_marginStart="4dp"
                 android:includeFontPadding="false"
                 android:text="@string/tab_private"
                 android:textColor="#D5D8FF"
-                android:textSize="9sp"
-                android:textStyle="bold" />
+                android:textFontWeight="800"
+                android:textSize="9sp" />
         </LinearLayout>
 
         <ImageButton
             android:id="@+id/tab_card_close"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
             android:layout_gravity="top|end"
             android:background="@drawable/gloam_card_close"
             android:contentDescription="@string/close_tab"
-            android:padding="7dp"
+            android:padding="8dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_close"
             android:tint="#E8EDF3" />
@@ -95,15 +97,16 @@
         android:id="@+id/tab_card_title"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="9dp"
         android:ellipsize="end"
+        android:fontFamily="@font/sora"
         android:includeFontPadding="false"
         android:lineSpacingExtra="2dp"
         android:maxLines="2"
         android:minLines="2"
         android:textColor="@color/gloam_text"
-        android:textSize="13sp"
-        android:textStyle="bold" />
+        android:textFontWeight="600"
+        android:textSize="13.5sp" />
 
     <TextView
         android:id="@+id/tab_card_host"
@@ -114,5 +117,6 @@
         android:includeFontPadding="false"
         android:maxLines="1"
         android:textColor="@color/gloam_blueprint"
+        android:textFontWeight="500"
         android:textSize="11sp" />
 </LinearLayout>

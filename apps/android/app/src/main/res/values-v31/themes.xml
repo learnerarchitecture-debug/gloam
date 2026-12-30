@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ system splash: Blue Hour base with the Gloam mark. -->
+    <style name="Theme.Gloam" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/gloam_bg</item>
+        <item name="android:colorBackground">@color/gloam_bg</item>
+        <item name="android:colorAccent">@color/gloam_blueprint</item>
+        <item name="android:colorControlActivated">@color/gloam_blueprint</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:fontFamily">@font/inter</item>
+        <item name="android:windowSplashScreenBackground">@color/gloam_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/gloam_bg</item>
+    </style>
+</resources>

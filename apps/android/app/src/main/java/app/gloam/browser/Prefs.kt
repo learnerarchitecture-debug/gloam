@@ -90,6 +90,57 @@ class Prefs private constructor(context: Context) {
         get() = sp.getString(KEY_DISMISSED_UPDATE, "") ?: ""
         set(value) = sp.edit().putString(KEY_DISMISSED_UPDATE, value).apply()
 
+    /** Algorithmically darken sites that do not offer a dark theme. */
+    var forceDark: Boolean
+        get() = sp.getBoolean(KEY_FORCE_DARK, false)
+        set(value) = sp.edit().putBoolean(KEY_FORCE_DARK, value).apply()
+
+    /** Per-website zoom level (1.0 = default). Stored as a small JSON map. */
+    fun siteZoom(host: String): Float {
+        if (host.isBlank()) return 1f
+        return runCatching {
+            val obj = org.json.JSONObject(sp.getString(KEY_SITE_ZOOM, "{}") ?: "{}")
+            obj.optDouble(host, 1.0).toFloat()
+        }.getOrDefault(1f)
+    }
+
+    fun setSiteZoom(host: String, scale: Float) {
+        if (host.isBlank()) return
+        runCatching {
+            val obj = org.json.JSONObject(sp.getString(KEY_SITE_ZOOM, "{}") ?: "{}")
+            obj.put(host, scale.toDouble().coerceIn(0.25, 5.0))
+            sp.edit().putString(KEY_SITE_ZOOM, obj.toString()).apply()
+        }
+    }
+
+    /** Records a download Gloam started (newest first, capped at 50). */
+    fun addDownload(id: Long, title: String, url: String) {
+        runCatching {
+            val prev = org.json.JSONArray(sp.getString(KEY_DOWNLOADS, "[]") ?: "[]")
+            val entry = org.json.JSONObject()
+                .put("id", id)
+                .put("title", title)
+                .put("url", url)
+            val next = org.json.JSONArray()
+            next.put(entry)
+            for (i in 0 until minOf(prev.length(), 49)) next.put(prev.get(i))
+            sp.edit().putString(KEY_DOWNLOADS, next.toString()).apply()
+        }
+    }
+
+    /** Downloads Gloam started, newest first, as (id, title, url). */
+    fun downloads(): List<Triple<Long, String, String>> {
+        val out = ArrayList<Triple<Long, String, String>>()
+        runCatching {
+            val arr = org.json.JSONArray(sp.getString(KEY_DOWNLOADS, "[]") ?: "[]")
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                out.add(Triple(o.optLong("id"), o.optString("title"), o.optString("url")))
+            }
+        }
+        return out
+    }
+
     val isPaired: Boolean get() = deviceToken.length == DEVICE_TOKEN_LEN && serverHost.isNotBlank()
 
     fun clearPairing() {
@@ -120,6 +171,9 @@ class Prefs private constructor(context: Context) {
         private const val KEY_SHIELDS = "shields_enabled"
         private const val KEY_AUTO_UPDATE = "auto_check_updates"
         private const val KEY_DISMISSED_UPDATE = "dismissed_update_tag"
+        private const val KEY_FORCE_DARK = "force_dark"
+        private const val KEY_SITE_ZOOM = "site_zoom"
+        private const val KEY_DOWNLOADS = "downloads"
 
         @Volatile
         private var instance: Prefs? = null

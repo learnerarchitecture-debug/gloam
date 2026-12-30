@@ -1,9 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Gloam browser chrome, rebuilt around a card-based tab switcher.
-     No tab strip lives in the header: open tabs are shown as cards in a
-     full-screen card switcher opened from the floating tab dock. Edge-to-edge
-     insets (status bar, cutout, navigation bar, IME) are applied to the root
-     view in MainActivity.
+<!-- Gloam browser chrome, rebuilt from scratch around a modern design system.
+
+     Layers (bottom to top):
+       1. chrome_root  — slim progress + private pill at the top, the page
+                         surface, the floating tab dock, and the floating
+                         toolbar card anchored to the BOTTOM of the screen.
+       2. tab_switcher — full-screen card switcher (no header tab strip).
+       3. sheet_root   — in-activity bottom-sheet host for menus / panels.
+       4. snack_root   — custom snackbar pill.
+
+     Edge-to-edge insets (status bar, cutout, navigation bar, IME) are applied
+     to `root` in MainActivity, so every layer inherits the real safe area.
+
      Developed by Ayush Gupta · © 2026 Ayush Gupta -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root"
@@ -11,128 +19,67 @@
     android:layout_height="match_parent"
     android:background="@color/gloam_bg">
 
-    <!-- Base browser window: floating toolbar, progress, banner, page + tab dock -->
+    <!-- 1. Base browser window -->
     <LinearLayout
         android:id="@+id/chrome_root"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <LinearLayout
-            android:id="@+id/toolbar"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_marginTop="6dp"
-            android:layout_marginEnd="8dp"
-            android:layout_marginBottom="2dp"
-            android:background="@drawable/gloam_toolbar"
-            android:elevation="2dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="4dp"
-            android:paddingTop="4dp"
-            android:paddingEnd="4dp"
-            android:paddingBottom="4dp">
-
-            <ImageButton
-                android:id="@+id/btn_back"
-                android:layout_width="40dp"
-                android:layout_height="42dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/back"
-                android:padding="9dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_back"
-                android:tint="@color/gloam_text_secondary" />
-
-            <ImageButton
-                android:id="@+id/btn_forward"
-                android:layout_width="40dp"
-                android:layout_height="42dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/forward"
-                android:padding="9dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_forward"
-                android:tint="@color/gloam_text_secondary" />
-
-            <EditText
-                android:id="@+id/omnibox"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="3dp"
-                android:layout_marginEnd="3dp"
-                android:layout_weight="1"
-                android:background="@drawable/gloam_field"
-                android:hint="@string/omnibox_hint"
-                android:imeOptions="actionGo"
-                android:importantForAutofill="no"
-                android:includeFontPadding="false"
-                android:inputType="textUri"
-                android:maxLines="1"
-                android:minHeight="42dp"
-                android:minWidth="0dp"
-                android:paddingStart="12dp"
-                android:paddingTop="6dp"
-                android:paddingEnd="12dp"
-                android:paddingBottom="6dp"
-                android:selectAllOnFocus="true"
-                android:singleLine="true"
-                android:textColor="@color/gloam_text"
-                android:textColorHint="@color/gloam_text_muted"
-                android:textSize="14sp" />
-
-            <ImageButton
-                android:id="@+id/btn_reload"
-                android:layout_width="40dp"
-                android:layout_height="42dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/reload"
-                android:padding="9dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_reload"
-                android:tint="@color/gloam_text_secondary" />
-
-            <ImageButton
-                android:id="@+id/btn_menu"
-                android:layout_width="40dp"
-                android:layout_height="42dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/menu"
-                android:padding="9dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_menu"
-                android:tint="@color/gloam_text_secondary" />
-        </LinearLayout>
-
         <ProgressBar
             android:id="@+id/progress"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
-            android:layout_height="2dp"
+            android:layout_height="2.5dp"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="2dp"
+            android:layout_marginEnd="12dp"
             android:max="100"
             android:progressDrawable="@drawable/gloam_progress"
             android:visibility="gone" />
 
-        <!-- Private-mode banner (visible for private tabs/windows) -->
-        <TextView
-            android:id="@+id/private_banner"
-            android:layout_width="match_parent"
+        <!-- Private-mode pill (private tabs and private windows) -->
+        <LinearLayout
+            android:id="@+id/private_banner_wrap"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="@color/gloam_private"
-            android:gravity="center"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginEnd="12dp"
+            android:layout_marginBottom="2dp"
+            android:background="@drawable/gloam_pill_private"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
             android:paddingStart="12dp"
-            android:paddingTop="6dp"
-            android:paddingEnd="12dp"
+            android:paddingTop="5dp"
+            android:paddingEnd="14dp"
             android:paddingBottom="6dp"
-            android:text="@string/private_mode_on"
-            android:textColor="@color/gloam_bg"
-            android:textSize="12sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
+            android:visibility="gone">
 
-        <!-- Page surface with the floating tab dock card -->
+            <ImageView
+                android:id="@+id/private_banner_icon"
+                android:layout_width="12dp"
+                android:layout_height="12dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_lock"
+                android:tint="@color/gloam_private" />
+
+            <TextView
+                android:id="@+id/private_banner"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="@string/private_mode_on"
+                android:textColor="@color/gloam_private"
+                android:textFontWeight="700"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <!-- Page surface with the floating tab dock (sits just above the bar) -->
         <FrameLayout
             android:id="@+id/content_wrap"
             android:layout_width="match_parent"
@@ -148,24 +95,24 @@
             <LinearLayout
                 android:id="@+id/tab_dock"
                 android:layout_width="wrap_content"
-                android:layout_height="44dp"
+                android:layout_height="46dp"
                 android:layout_gravity="bottom|end"
-                android:layout_marginEnd="12dp"
-                android:layout_marginBottom="14dp"
+                android:layout_marginEnd="14dp"
+                android:layout_marginBottom="12dp"
                 android:background="@drawable/gloam_tab_dock"
                 android:clickable="true"
                 android:contentDescription="@string/tabs"
-                android:elevation="6dp"
+                android:elevation="8dp"
                 android:focusable="true"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp">
+                android:paddingStart="15dp"
+                android:paddingEnd="15dp">
 
                 <ImageView
                     android:id="@+id/tab_dock_icon"
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
+                    android:layout_width="19dp"
+                    android:layout_height="19dp"
                     android:importantForAccessibility="no"
                     android:src="@drawable/ic_tabs"
                     android:tint="@color/gloam_blueprint" />
@@ -175,16 +122,120 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="7dp"
+                    android:fontFamily="@font/sora"
                     android:includeFontPadding="false"
                     android:text="1"
                     android:textColor="@color/gloam_text"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
+                    android:textFontWeight="700"
+                    android:textSize="13.5sp" />
             </LinearLayout>
         </FrameLayout>
+
+        <!-- Bottom toolbar card: back / forward / omnibox / reload / menu -->
+        <LinearLayout
+            android:id="@+id/toolbar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="10dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginEnd="10dp"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/gloam_toolbar"
+            android:elevation="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="6dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="6dp">
+
+            <ImageButton
+                android:id="@+id/btn_back"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/back"
+                android:padding="11dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_back"
+                android:tint="@color/gloam_text_secondary" />
+
+            <ImageButton
+                android:id="@+id/btn_forward"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/forward"
+                android:padding="11dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_forward"
+                android:tint="@color/gloam_text_secondary" />
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="2dp"
+                android:layout_marginEnd="2dp"
+                android:layout_weight="1"
+                android:background="@drawable/gloam_field">
+
+                <ImageView
+                    android:id="@+id/omnibox_icon"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:layout_gravity="start|center_vertical"
+                    android:layout_marginStart="12dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_search"
+                    android:tint="@color/gloam_text_muted" />
+
+                <EditText
+                    android:id="@+id/omnibox"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@null"
+                    android:hint="@string/omnibox_hint"
+                    android:imeOptions="actionGo"
+                    android:importantForAutofill="no"
+                    android:includeFontPadding="false"
+                    android:inputType="textUri"
+                    android:maxLines="1"
+                    android:minWidth="0dp"
+                    android:paddingStart="36dp"
+                    android:paddingEnd="12dp"
+                    android:selectAllOnFocus="true"
+                    android:singleLine="true"
+                    android:textColor="@color/gloam_text"
+                    android:textColorHint="@color/gloam_text_muted"
+                    android:textFontWeight="500"
+                    android:textSize="14sp" />
+            </FrameLayout>
+
+            <ImageButton
+                android:id="@+id/btn_reload"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/reload"
+                android:padding="11dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_reload"
+                android:tint="@color/gloam_text_secondary" />
+
+            <ImageButton
+                android:id="@+id/btn_menu"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/menu"
+                android:padding="11dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_menu"
+                android:tint="@color/gloam_text_secondary" />
+        </LinearLayout>
     </LinearLayout>
 
-    <!-- Full-screen card tab switcher (cards, not a header strip) -->
+    <!-- 2. Full-screen card tab switcher -->
     <LinearLayout
         android:id="@+id/tab_switcher"
         android:layout_width="match_parent"
@@ -201,19 +252,26 @@
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="16dp"
-            android:paddingTop="12dp"
-            android:paddingEnd="8dp"
-            android:paddingBottom="8dp">
+            android:paddingStart="18dp"
+            android:paddingTop="14dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="10dp">
 
-            <ImageView
-                android:id="@+id/tab_switcher_icon"
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:layout_marginEnd="10dp"
-                android:importantForAccessibility="no"
-                android:src="@drawable/ic_tabs"
-                android:tint="@color/gloam_blueprint" />
+            <FrameLayout
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="12dp"
+                android:background="@drawable/gloam_icon_bubble">
+
+                <ImageView
+                    android:id="@+id/tab_switcher_icon"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:layout_gravity="center"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_tabs"
+                    android:tint="@color/gloam_blueprint" />
+            </FrameLayout>
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -225,29 +283,31 @@
                     android:id="@+id/tab_switcher_title"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:fontFamily="@font/sora"
                     android:includeFontPadding="false"
                     android:text="@string/tabs"
                     android:textColor="@color/gloam_text"
-                    android:textSize="20sp"
-                    android:textStyle="bold" />
+                    android:textFontWeight="700"
+                    android:textSize="20sp" />
 
                 <TextView
                     android:id="@+id/tab_switcher_subtitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
+                    android:layout_marginTop="3dp"
                     android:includeFontPadding="false"
                     android:textColor="@color/gloam_text_muted"
+                    android:textFontWeight="500"
                     android:textSize="12sp" />
             </LinearLayout>
 
             <ImageButton
                 android:id="@+id/btn_tab_switcher_close"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
                 android:background="?android:attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/close_tab_switcher"
-                android:padding="11dp"
+                android:padding="12dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_close"
                 android:tint="@color/gloam_text_secondary" />
@@ -260,8 +320,8 @@
             android:layout_weight="1"
             android:clipToPadding="false"
             android:fillViewport="false"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
             android:scrollbars="none">
 
             <LinearLayout
@@ -270,7 +330,7 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:paddingTop="4dp"
-                android:paddingBottom="12dp" />
+                android:paddingBottom="14dp" />
         </ScrollView>
 
         <LinearLayout
@@ -279,30 +339,31 @@
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="12dp"
-            android:paddingTop="6dp"
-            android:paddingEnd="12dp"
-            android:paddingBottom="10dp">
+            android:paddingStart="14dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="12dp">
 
             <TextView
                 android:id="@+id/btn_switcher_new_tab"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
+                android:layout_weight="1.2"
                 android:background="@drawable/gloam_button_primary"
                 android:clickable="true"
+                android:drawablePadding="8dp"
                 android:focusable="true"
                 android:gravity="center"
                 android:includeFontPadding="false"
-                android:minHeight="48dp"
+                android:minHeight="50dp"
                 android:paddingStart="12dp"
-                android:paddingTop="12dp"
+                android:paddingTop="13dp"
                 android:paddingEnd="12dp"
-                android:paddingBottom="12dp"
+                android:paddingBottom="13dp"
                 android:text="@string/new_tab"
                 android:textColor="#FFFFFF"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+                android:textFontWeight="700"
+                android:textSize="13.5sp" />
 
             <TextView
                 android:id="@+id/btn_switcher_other_window"
@@ -312,18 +373,264 @@
                 android:layout_weight="1"
                 android:background="@drawable/gloam_button_outline"
                 android:clickable="true"
+                android:drawablePadding="8dp"
                 android:focusable="true"
                 android:gravity="center"
                 android:includeFontPadding="false"
-                android:minHeight="48dp"
+                android:minHeight="50dp"
                 android:paddingStart="12dp"
-                android:paddingTop="10dp"
+                android:paddingTop="12dp"
                 android:paddingEnd="12dp"
-                android:paddingBottom="10dp"
+                android:paddingBottom="12dp"
                 android:text="@string/new_private_window"
                 android:textColor="@color/gloam_text_secondary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
+                android:textFontWeight="600"
+                android:textSize="12.5sp" />
         </LinearLayout>
     </LinearLayout>
+
+    <!-- Find-in-page bar (top overlay) -->
+    <LinearLayout
+        android:id="@+id/find_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:background="@drawable/gloam_toolbar"
+        android:elevation="16dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="6dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_search"
+            android:tint="@color/gloam_text_muted" />
+
+        <EditText
+            android:id="@+id/find_input"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_marginStart="10dp"
+            android:layout_weight="1"
+            android:background="@drawable/gloam_field"
+            android:hint="@string/find_in_page"
+            android:imeOptions="actionSearch"
+            android:importantForAutofill="no"
+            android:includeFontPadding="false"
+            android:inputType="text"
+            android:maxLines="1"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:textColor="@color/gloam_text"
+            android:textColorHint="@color/gloam_text_muted"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/find_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:includeFontPadding="false"
+            android:textColor="@color/gloam_text_muted"
+            android:textFontWeight="600"
+            android:textSize="11sp" />
+
+        <ImageButton
+            android:id="@+id/find_prev"
+            android:layout_width="40dp"
+            android:layout_height="44dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/find_prev"
+            android:padding="10dp"
+            android:rotation="180"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_chevron"
+            android:tint="@color/gloam_text_secondary" />
+
+        <ImageButton
+            android:id="@+id/find_next"
+            android:layout_width="40dp"
+            android:layout_height="44dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/find_next"
+            android:padding="10dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_chevron"
+            android:tint="@color/gloam_text_secondary" />
+
+        <ImageButton
+            android:id="@+id/find_close"
+            android:layout_width="40dp"
+            android:layout_height="44dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/find_close"
+            android:padding="10dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_close"
+            android:tint="@color/gloam_text_secondary" />
+    </LinearLayout>
+
+    <!-- 3. Bottom-sheet host (scrim + panel) -->
+    <FrameLayout
+        android:id="@+id/sheet_root"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone">
+
+        <View
+            android:id="@+id/sheet_scrim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/gloam_scrim"
+            android:clickable="true"
+            android:focusable="true" />
+
+        <FrameLayout
+            android:id="@+id/sheet_align"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+
+            <LinearLayout
+                android:id="@+id/sheet_panel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|center_horizontal"
+                android:background="@drawable/gloam_sheet_bg"
+                android:elevation="18dp"
+                android:orientation="vertical">
+
+                <View
+                    android:id="@+id/sheet_handle"
+                    android:layout_width="34dp"
+                    android:layout_height="4dp"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginTop="9dp"
+                    android:layout_marginBottom="2dp"
+                    android:background="@drawable/gloam_sheet_handle" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="20dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="10dp"
+                    android:paddingBottom="6dp">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/sheet_title"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="@font/sora"
+                            android:includeFontPadding="false"
+                            android:textColor="@color/gloam_text"
+                            android:textFontWeight="700"
+                            android:textSize="19sp" />
+
+                        <TextView
+                            android:id="@+id/sheet_subtitle"
+                            android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:includeFontPadding="false"
+                            android:textColor="@color/gloam_text_muted"
+                            android:textFontWeight="500"
+                            android:textSize="12sp"
+                            android:visibility="gone" />
+                    </LinearLayout>
+
+                    <ImageButton
+                        android:id="@+id/btn_sheet_close"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:background="?android:attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/sheet_close"
+                        android:padding="11dp"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_close"
+                        android:tint="@color/gloam_text_secondary" />
+                </LinearLayout>
+
+                <ScrollView
+                    android:id="@+id/sheet_scroll"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clipToPadding="false"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/sheet_body"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingTop="6dp"
+                        android:paddingBottom="10dp" />
+                </ScrollView>
+
+                <LinearLayout
+                    android:id="@+id/sheet_footer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:paddingBottom="14dp"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </FrameLayout>
+    </FrameLayout>
+
+    <!-- 4. Snackbar pill -->
+    <FrameLayout
+        android:id="@+id/snack_root"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="false"
+        android:focusable="false">
+
+        <LinearLayout
+            android:id="@+id/snack"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginStart="24dp"
+            android:layout_marginEnd="24dp"
+            android:layout_marginBottom="18dp"
+            android:background="@drawable/gloam_snack"
+            android:elevation="14dp"
+            android:gravity="center_vertical"
+            android:maxWidth="480dp"
+            android:orientation="horizontal"
+            android:paddingStart="18dp"
+            android:paddingTop="12dp"
+            android:paddingEnd="18dp"
+            android:paddingBottom="12dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/snack_text"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:maxWidth="440dp"
+                android:textColor="@color/gloam_text"
+                android:textFontWeight="600"
+                android:textSize="13sp" />
+        </LinearLayout>
+    </FrameLayout>
 </FrameLayout>

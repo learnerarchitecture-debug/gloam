@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Floating toolbar card for private windows (violet tint). -->
+<!-- Private-window toolbar card: violet sheen, hairline private border. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="#12172B" />
-    <stroke android:width="1dp" android:color="#2E3563" />
-    <corners android:radius="18dp" />
+    <gradient
+        android:angle="270"
+        android:startColor="#23295A"
+        android:endColor="@color/gloam_private_surface" />
+    <stroke android:width="1dp" android:color="@color/gloam_private_border" />
+    <corners android:radius="26dp" />
 </shape>

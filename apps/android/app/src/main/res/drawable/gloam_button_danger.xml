@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Destructive action: translucent danger pill. -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="#40FF4D6D">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/gloam_danger_soft" />
+            <stroke android:width="1dp" android:color="#66FF4D6D" />
+            <corners android:radius="999dp" />
+        </shape>
+    </item>
+</ripple>

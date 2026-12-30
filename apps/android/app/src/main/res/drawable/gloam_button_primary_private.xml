@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Primary action button for private windows. -->
+<!-- Private primary action: private-violet gradient pill (dark ink). -->
 <ripple xmlns:android="http://schemas.android.com/apk/res/android"
-    android:color="#44FFFFFF">
+    android:color="#400A0C1A">
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="@color/gloam_private" />
-            <corners android:radius="14dp" />
+            <gradient
+                android:angle="0"
+                android:startColor="@color/gloam_private"
+                android:endColor="@color/gloam_blueprint" />
+            <corners android:radius="999dp" />
         </shape>
     </item>
 </ripple>

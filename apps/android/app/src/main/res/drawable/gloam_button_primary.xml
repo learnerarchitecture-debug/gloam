@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Primary action button in the tab switcher. -->
+<!-- Primary action: violet -> dusk gradient pill. -->
 <ripple xmlns:android="http://schemas.android.com/apk/res/android"
-    android:color="#44FFFFFF">
+    android:color="#33FFFFFF">
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="@color/gloam_violet" />
-            <corners android:radius="14dp" />
+            <gradient
+                android:angle="0"
+                android:startColor="@color/gloam_violet"
+                android:endColor="@color/gloam_dusk" />
+            <corners android:radius="999dp" />
         </shape>
     </item>
 </ripple>
