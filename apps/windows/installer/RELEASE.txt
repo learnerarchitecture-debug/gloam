@@ -1,4 +1,4 @@
-GLOAM 1.1.0 - WINDOWS
+GLOAM 1.2.0 - WINDOWS
 =====================
 
 Thank you for trying Gloam.
@@ -13,7 +13,7 @@ WHAT THIS IS
   a full Chromium fork; the long-term engine direction is a full Chromium
   fork with adblock-rust, as described in docs\V1.1_ROADMAP.md.
 
-WHAT WORKS IN 1.1.0
+WHAT WORKS IN 1.2.0
   - Tabs, omnibox, back / forward / reload / home, bookmarks, menu shortcuts
   - Instant new tabs: opening a new tab switches to it immediately and opens
     Gloam's local start page with no network wait
@@ -67,8 +67,13 @@ WHAT WORKS IN 1.1.0
     card with What's new, Download & install and Later. Gloam downloads the
     GloamSetup-*.exe asset directly from the Release over HTTPS, verifies its
     size, executable header and GitHub SHA-256 digest, runs the installer
-    silently and relaunches itself. The v1.1.0 Release is published there;
+    silently and relaunches itself. The latest Release is published there;
     future Releases with a higher tag are detected automatically.
+  - What's new in 1.2.0: this Windows build keeps the same shell and is
+    version-bumped so Windows and Android 1.1.0 installs can auto-update.
+    Android 1.2.0 adds edge-to-edge screen-fit fixes, importing bookmarks /
+    history / passwords / contact details from browsers (vault encrypted on
+    device), and private mode that opens a separate private window.
   - Local-only storage under %LOCALAPPDATA%\Gloam (settings.json, history.json,
     session.json, WebView2 profile). No telemetry is collected.
 

@@ -118,6 +118,28 @@ class BrowserStore private constructor(context: Context) {
         while (bookmarks.size > MAX_BOOKMARKS) bookmarks.removeLast()
     }
 
+    /**
+     * Bulk-import bookmarks from another browser. Existing URLs are kept and
+     * duplicates skipped. Returns the number of new bookmarks added.
+     */
+    fun importBookmarks(items: List<Pair<String, String>>): Int {
+        var added = 0
+        synchronized(lock) {
+            for ((title, url) in items) {
+                val cleanUrl = url.trim()
+                if (!cleanUrl.startsWith("http://", ignoreCase = true) &&
+                    !cleanUrl.startsWith("https://", ignoreCase = true)
+                ) continue
+                if (bookmarks.any { it.second.equals(cleanUrl, ignoreCase = true) }) continue
+                bookmarks.addLast(cleanTitle(title) to cleanUrl)
+                added++
+                if (bookmarks.size >= MAX_BOOKMARKS) break
+            }
+            if (added > 0) saveBookmarks()
+        }
+        return added
+    }
+
     // --------------------------------------------------------------- history
 
     fun history(): List<Triple<String, String, Long>> = synchronized(lock) { history.toList() }
@@ -142,6 +164,35 @@ class BrowserStore private constructor(context: Context) {
         history.removeAll { it.first.equals(url, ignoreCase = true) }
         if (history.size != before) saveHistory()
         history.size != before
+    }
+
+    /**
+     * Bulk-import history entries. Existing URLs are skipped, the merged list
+     * stays newest-first by visit time and is capped at [MAX_HISTORY]. Returns
+     * the number of new history entries added.
+     */
+    fun importHistory(items: List<Triple<String, String, Long>>): Int {
+        var added = 0
+        synchronized(lock) {
+            val now = System.currentTimeMillis() / 1000
+            for ((url, title, at) in items) {
+                val cleanUrl = url.trim()
+                if (!cleanUrl.startsWith("http://", ignoreCase = true) &&
+                    !cleanUrl.startsWith("https://", ignoreCase = true)
+                ) continue
+                if (history.any { it.first.equals(cleanUrl, ignoreCase = true) }) continue
+                history.addLast(Triple(cleanUrl, cleanTitle(title), if (at > 0) at else now))
+                added++
+            }
+            if (added > 0) {
+                val sorted = history.sortedByDescending { it.third }
+                history.clear()
+                history.addAll(sorted)
+                while (history.size > MAX_HISTORY) history.removeLast()
+                saveHistory()
+            }
+        }
+        return added
     }
 
     // ----------------------------------------------------------------- sync

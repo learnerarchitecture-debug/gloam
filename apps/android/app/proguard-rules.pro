@@ -10,6 +10,12 @@
 -keep class androidx.core.content.FileProvider { *; }
 -keep class android.support.v4.content.FileProvider { *; }
 
+# JavaScript bridge methods on the local home screen must keep their names.
+-keepattributes JavascriptInterface
+-keepclassmembers class app.gloam.browser.MainActivity$HomeBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
 # Keep line numbers / source file for readable crash logs in release builds.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

@@ -7,6 +7,12 @@
        ACCESS_NETWORK_STATE — read connectivity state (no location, no telemetry).
        ACCESS_WIFI_STATE    — discover the LAN sync endpoint hint only.
 
+     Package visibility (<queries>) asks only for apps that handle web links, so
+     Settings → Import can list the browsers installed on this device. Gloam
+     never reads another app's private storage; browser exports are imported
+     only when the user picks a file, plus bookmarks/history exposed through
+     Android's system browser content provider where available.
+
      usesCleartextTraffic is enabled because the Android → Windows device sync
      endpoint is plain HTTP on the local network (no TLS on a private LAN link).
      General browsing prefers HTTPS; the sync client only ever contacts the
@@ -20,6 +26,20 @@
     <!-- Lets Gloam offer a downloaded app-package update to the system
          installer. The user still confirms each install in the system dialog. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- Installed web browsers, for Settings → Import. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="http" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -48,6 +68,17 @@
                 <data android:scheme="https" />
             </intent-filter>
         </activity>
+
+        <!-- Private browsing opens in its own window/task (a separate entry in
+             Recents), never as a private tab inside the normal window. -->
+        <activity
+            android:name=".PrivateWindowActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode"
+            android:exported="false"
+            android:label="@string/private_window"
+            android:launchMode="standard"
+            android:taskAffinity="app.gloam.browser.private"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- Shares a downloaded app package with the system installer via a
              content:// URI. Never exports anything else. -->

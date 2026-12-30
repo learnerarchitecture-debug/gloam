@@ -657,7 +657,7 @@
 
   // ------------------------------------------------------------------ updates
   function nextVersionHint() {
-    const c = (S.version || "1.1.0").split(".").map(function (n) { return parseInt(n, 10) || 0; });
+    const c = (S.version || "1.2.0").split(".").map(function (n) { return parseInt(n, 10) || 0; });
     return c[0] + "." + (c[1] + 1) + ".0";
   }
 

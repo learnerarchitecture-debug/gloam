@@ -3,7 +3,7 @@
     <string name="app_name">Gloam</string>
     <string name="tagline">The quiet browser. Built for architecture.</string>
     <string name="credit">Developed by Ayush Gupta</string>
-    <string name="status">v1.1 · WINDOWS SYNC READY</string>
+    <string name="status">v1.2 · WINDOWS SYNC READY</string>
 
     <!-- Browser -->
     <string name="omnibox_hint">Search or enter address</string>
@@ -16,6 +16,7 @@
     <string name="new_tab">New tab</string>
     <string name="close_tab">Close tab</string>
     <string name="private_tab">Private tab</string>
+    <string name="private_window">Private window</string>
     <string name="bookmarks">Bookmarks</string>
     <string name="history">History</string>
     <string name="add_bookmark">Bookmark this page</string>
@@ -27,11 +28,22 @@
     <string name="no_bookmarks">No bookmarks yet. Tap the menu and choose “Bookmark this page”.</string>
     <string name="no_history">No history yet.</string>
     <string name="private_mode_on">Private tab — not recorded, never synced</string>
+    <string name="private_window_on">Private window — not recorded, never synced</string>
     <string name="block_tracker">Blocked a tracker</string>
+    <string name="new_private_tab">New private tab</string>
+    <string name="new_private_window">New private window</string>
+    <string name="new_normal_window">New normal window</string>
+    <string name="close_private_window">Close private window</string>
+    <string name="import_from_browser">Import from browser</string>
+    <string name="system_autofill_settings">Android autofill settings</string>
+    <string name="saved_logins">Saved logins</string>
+    <string name="saved_details">Saved contact details</string>
+    <string name="add_login">Add login</string>
+    <string name="add_details">Add contact details</string>
 
     <!-- Sync -->
     <string name="sync_title">Sync with Gloam on Windows</string>
-    <string name="sync_intro">Pair once with the code shown in Gloam on Windows (Settings → Device sync). Gloam then keeps bookmarks and history in sync over your local network. Private tabs are never synced.</string>
+    <string name="sync_intro">Pair once with the code shown in Gloam on Windows (Settings → Device sync). Gloam then keeps bookmarks and history in sync over your local network. Private tabs and private windows are never synced.</string>
     <string name="sync_host_hint">Windows IP or host</string>
     <string name="sync_code_hint">Pairing code (XXXX-XXXX-XXXX)</string>
     <string name="sync_pair">Pair</string>
@@ -49,7 +61,7 @@
     <!-- Updates (the source is never shown or linked) -->
     <string name="update_available">Update available</string>
     <string name="update_message">A new version of Gloam (%1$s) is ready.</string>
-    <string name="update_whats_new">What’s new</string>
+    <string name="update_whats_new">What\'s new</string>
     <string name="update_now">Update</string>
     <string name="update_later">Later</string>
     <string name="update_downloading">Downloading update… %1$d%%</string>
@@ -62,5 +74,4 @@
     <string name="update_checking">Checking for updates…</string>
     <string name="update_up_to_date">Gloam is up to date.</string>
     <string name="update_check_failed">Could not check for updates right now.</string>
-    <string name="new_private_tab">New private tab</string>
 </resources>
