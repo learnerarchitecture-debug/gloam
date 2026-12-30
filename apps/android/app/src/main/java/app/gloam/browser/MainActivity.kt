@@ -6,7 +6,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,7 +15,6 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -24,6 +23,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -35,7 +35,6 @@ import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -55,8 +54,9 @@ import java.io.File
 /**
  * Gloam for Android — the quiet browser. Built for architecture.
  *
- * A WebView browser with responsive edge-to-edge Blue Hour chrome, tab strip,
- * omnibox, interim shield (tracker blocking + URL cleaning), local bookmarks
+ * A WebView browser with responsive edge-to-edge Blue Hour chrome, a
+ * card-based tab switcher, omnibox, interim shield (tracker blocking + URL
+ * cleaning), local bookmarks
  * and history, encrypted imported passwords/autofill details, separate private
  * windows, and one-time-pairing local-network sync to Gloam on Windows.
  *
@@ -74,11 +74,17 @@ open class MainActivity : Activity() {
 
     private lateinit var root: View
     private lateinit var toolbar: View
-    private lateinit var tabRow: View
     private lateinit var content: FrameLayout
     private lateinit var omnibox: EditText
-    private lateinit var tabStrip: LinearLayout
-    private lateinit var tabStripScroll: HorizontalScrollView
+    private lateinit var tabDock: View
+    private lateinit var tabSwitcher: View
+    private lateinit var tabSwitcherScroll: ScrollView
+    private lateinit var tabSwitcherTitle: TextView
+    private lateinit var tabSwitcherSubtitle: TextView
+    private lateinit var tabCardsContainer: LinearLayout
+    private lateinit var btnSwitcherNewTab: TextView
+    private lateinit var btnSwitcherOtherWindow: TextView
+    private var tabSwitcherShown = false
     private lateinit var tabCount: TextView
     private lateinit var progress: ProgressBar
     private lateinit var privateBanner: TextView
@@ -110,11 +116,16 @@ open class MainActivity : Activity() {
 
         root = findViewById(R.id.root)
         toolbar = findViewById(R.id.toolbar)
-        tabRow = findViewById(R.id.tab_row)
         content = findViewById(R.id.content)
         omnibox = findViewById(R.id.omnibox)
-        tabStrip = findViewById(R.id.tab_strip)
-        tabStripScroll = findViewById(R.id.tab_strip_scroll)
+        tabDock = findViewById(R.id.tab_dock)
+        tabSwitcher = findViewById(R.id.tab_switcher)
+        tabSwitcherScroll = findViewById(R.id.tab_switcher_scroll)
+        tabSwitcherTitle = findViewById(R.id.tab_switcher_title)
+        tabSwitcherSubtitle = findViewById(R.id.tab_switcher_subtitle)
+        tabCardsContainer = findViewById(R.id.tab_cards_container)
+        btnSwitcherNewTab = findViewById(R.id.btn_switcher_new_tab)
+        btnSwitcherOtherWindow = findViewById(R.id.btn_switcher_other_window)
         tabCount = findViewById(R.id.tab_count)
         progress = findViewById(R.id.progress)
         privateBanner = findViewById(R.id.private_banner)
@@ -131,8 +142,17 @@ open class MainActivity : Activity() {
             val tab = activeTab() ?: return@setOnClickListener
             if (tab.isHome) showHome(tab) else tab.view.reload()
         }
-        findViewById<View>(R.id.btn_tabs).setOnClickListener { showTabsOverview() }
+        tabDock.setOnClickListener { showTabSwitcher() }
         btnMenu.setOnClickListener { showMenu() }
+        findViewById<View>(R.id.btn_tab_switcher_close).setOnClickListener { hideTabSwitcher() }
+        btnSwitcherNewTab.setOnClickListener {
+            hideTabSwitcher()
+            addTab()
+        }
+        btnSwitcherOtherWindow.setOnClickListener {
+            hideTabSwitcher()
+            if (privateWindow) openNormalWindow() else openPrivateWindow()
+        }
 
         omnibox.setOnEditorActionListener { _, actionId, event ->
             if (actionId == EditorInfo.IME_ACTION_GO ||
@@ -200,6 +220,10 @@ open class MainActivity : Activity() {
 
     @Deprecated("Handled explicitly for WebView back navigation")
     override fun onBackPressed() {
+        if (tabSwitcherShown) {
+            hideTabSwitcher()
+            return
+        }
         val tab = activeTab()
         if (tab != null && tab.view.canGoBack()) {
             tab.view.goBack()
@@ -260,11 +284,18 @@ open class MainActivity : Activity() {
 
     private fun applyPrivateChrome() {
         root.setBackgroundColor(PRIVATE_BG)
-        toolbar.setBackgroundColor(PRIVATE_SURFACE)
-        tabRow.setBackgroundColor(PRIVATE_BG)
-        tabStripScroll.setBackgroundColor(PRIVATE_BG)
+        findViewById<View>(R.id.chrome_root).setBackgroundColor(PRIVATE_BG)
+        toolbar.setBackgroundResource(R.drawable.gloam_toolbar_private)
         content.setBackgroundColor(PRIVATE_BG)
+        tabSwitcher.setBackgroundColor(PRIVATE_BG)
         privateBanner.text = getString(R.string.private_window_on)
+        tabDock.setBackgroundResource(R.drawable.gloam_tab_dock_private)
+        findViewById<ImageView>(R.id.tab_dock_icon).setColorFilter(Color.parseColor("#9CA3FF"))
+        findViewById<ImageView>(R.id.tab_switcher_icon).setColorFilter(Color.parseColor("#9CA3FF"))
+        btnSwitcherNewTab.setBackgroundResource(R.drawable.gloam_button_primary_private)
+        btnSwitcherNewTab.setTextColor(PRIVATE_BG)
+        btnSwitcherNewTab.text = getString(R.string.new_private_tab)
+        btnSwitcherOtherWindow.text = getString(R.string.new_normal_window)
     }
 
     // ------------------------------------------------------------------- tabs
@@ -306,7 +337,17 @@ open class MainActivity : Activity() {
             )
             setBackgroundColor(if (isPrivate) PRIVATE_BG else NORMAL_BG)
             webViewClient = makeClient()
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun onReceivedTitle(view: WebView?, title: String?) {
+                    val tab = view?.let { tabForView(it) } ?: return
+                    if (isHomeUrl(view.url.orEmpty())) return
+                    val next = title?.trim().orEmpty()
+                    if (next.isNotEmpty() && next != tab.title) {
+                        tab.title = next
+                        if (tabSwitcherShown) renderTabCards()
+                    }
+                }
+            }
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
             settings.apply {
                 javaScriptEnabled = true
@@ -356,7 +397,7 @@ open class MainActivity : Activity() {
             updateNavButtons(tab)
             updatePrivateBanner()
         }
-        renderTabStrip()
+        refreshTabUi()
     }
 
     private fun showHomeInActiveTab() {
@@ -426,6 +467,7 @@ open class MainActivity : Activity() {
 
     private fun closeTab(index: Int) {
         if (index !in tabs.indices) return
+        val closingActive = index == activeIndex
         val tab = tabs.removeAt(index)
         content.removeView(tab.view)
         tab.view.stopLoading()
@@ -434,7 +476,11 @@ open class MainActivity : Activity() {
             addTab(private = privateWindow)
             return
         }
-        activeIndex = index.coerceIn(0, tabs.lastIndex)
+        if (index < activeIndex) {
+            activeIndex--
+        } else if (closingActive) {
+            activeIndex = index.coerceIn(0, tabs.lastIndex)
+        }
         showTab(activeIndex)
     }
 
@@ -451,7 +497,7 @@ open class MainActivity : Activity() {
         omnibox.setSelection(omnibox.text.length)
         updateNavButtons(tab)
         updatePrivateBanner()
-        renderTabStrip()
+        refreshTabUi()
     }
 
     private fun updateNavButtons(tab: Tab) {
@@ -475,105 +521,212 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun borderlessBackground(): Drawable? {
-        val out = TypedValue()
-        return if (theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, out, true) && out.resourceId != 0) {
-            runCatching { getDrawable(out.resourceId) }.getOrNull()
-        } else {
-            null
+    private fun refreshTabUi() {
+        tabCount.text = if (tabs.size > 99) "99+" else tabs.size.toString()
+        val countLabel = resources.getQuantityString(R.plurals.tabs_open, tabs.size, tabs.size)
+        tabDock.contentDescription = getString(R.string.tabs) + ", " + countLabel
+        if (tabSwitcherShown) renderTabCards()
+    }
+
+    private fun showTabSwitcher() {
+        hideKeyboard()
+        omnibox.clearFocus()
+        renderTabCards(scrollToActive = true)
+        tabSwitcherShown = true
+        tabSwitcher.isClickable = true
+        tabSwitcher.animate().cancel()
+        tabSwitcher.alpha = 0f
+        tabSwitcher.translationY = dp(18).toFloat()
+        tabSwitcher.visibility = View.VISIBLE
+        tabSwitcher.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(160)
+            .start()
+    }
+
+    private fun hideTabSwitcher() {
+        if (!tabSwitcherShown) return
+        tabSwitcherShown = false
+        tabSwitcher.isClickable = false
+        tabSwitcher.animate().cancel()
+        tabSwitcher.animate()
+            .alpha(0f)
+            .translationY(dp(14).toFloat())
+            .setDuration(130)
+            .withEndAction {
+                if (!tabSwitcherShown) {
+                    tabSwitcher.visibility = View.GONE
+                    tabSwitcher.alpha = 1f
+                    tabSwitcher.translationY = 0f
+                }
+            }
+            .start()
+    }
+
+    private fun hideKeyboard() {
+        runCatching {
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(root.windowToken, 0)
         }
     }
 
-    private fun renderTabStrip() {
-        tabStrip.removeAllViews()
-        val density = resources.displayMetrics.density
-        fun px(value: Int): Int = (value * density + 0.5f).toInt()
-        for ((index, tab) in tabs.withIndex()) {
-            val active = index == activeIndex
-            val chip = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setBackgroundResource(R.drawable.gloam_tab)
-                isSelected = active
-                setPadding(px(9), 0, px(3), 0)
-                minimumHeight = px(34)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = px(6) }
-            }
-            if (tab.private) {
-                chip.addView(ImageView(this@MainActivity).apply {
-                    setImageResource(R.drawable.ic_lock)
-                    setColorFilter(Color.parseColor(if (active) "#C7CBFF" else "#9CA3FF"))
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    layoutParams = LinearLayout.LayoutParams(px(12), px(12)).apply {
-                        marginEnd = px(4)
-                    }
-                })
-            }
-            chip.addView(TextView(this@MainActivity).apply {
-                text = tabLabel(tab)
-                maxWidth = px(128)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                includeFontPadding = false
-                setTextColor(
-                    when {
-                        active && tab.private -> Color.parseColor("#C7CBFF")
-                        active -> Color.parseColor("#E8EDF3")
-                        tab.private -> Color.parseColor("#9CA3FF")
-                        else -> Color.parseColor("#A9B6C5")
-                    }
-                )
-                textSize = 12f
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            })
-            chip.addView(ImageButton(this@MainActivity).apply {
-                setImageResource(R.drawable.ic_close)
-                setColorFilter(Color.parseColor("#7D8A99"))
-                background = null
-                scaleType = ImageView.ScaleType.CENTER_INSIDE
-                setPadding(px(5), px(5), px(5), px(5))
-                contentDescription = getString(R.string.close_tab)
-                layoutParams = LinearLayout.LayoutParams(px(24), px(24)).apply {
-                    marginStart = px(4)
-                }
-                setOnClickListener { closeTab(index) }
-            })
-            chip.setOnClickListener { showTab(index) }
-            tabStrip.addView(chip)
-        }
-        // "+" new tab button at the end of the strip.
-        tabStrip.addView(ImageButton(this).apply {
-            setImageResource(R.drawable.ic_plus)
-            setColorFilter(Color.parseColor("#5BA8FF"))
-            background = borderlessBackground()
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(px(8), px(8), px(8), px(8))
-            contentDescription = getString(R.string.new_tab)
-            layoutParams = LinearLayout.LayoutParams(px(32), px(32))
-            setOnClickListener { addTab() }
-        })
-        tabCount.text = if (tabs.size > 99) "99+" else tabs.size.toString()
-        tabCount.visibility = if (tabs.isEmpty()) View.GONE else View.VISIBLE
+    /**
+     * Renders every open tab as a card in an adaptive grid: one column on very
+     * narrow windows, two on phones, three on large phones/tablets and four on
+     * wide tablets. Cards carry a tinted preview, monogram, title, host and
+     * state chips; the active card is outlined and scrolled into view.
+     */
+    private fun renderTabCards(scrollToActive: Boolean = false) {
+        tabSwitcherTitle.text = getString(if (privateWindow) R.string.private_tabs else R.string.tabs)
+        tabSwitcherSubtitle.text = resources.getQuantityString(R.plurals.tabs_open, tabs.size, tabs.size)
+        tabCardsContainer.removeAllViews()
 
-        // Keep the active tab centered/visible in the horizontally scrolling strip.
-        val activeChip = tabStrip.getChildAt(activeIndex)
-        if (activeChip != null) {
-            tabStripScroll.post {
-                val viewport = tabStripScroll.width
-                val target = if (viewport > 0) {
-                    activeChip.left - (viewport - activeChip.width) / 2
-                } else {
-                    activeChip.left
-                }
-                tabStripScroll.smoothScrollTo(target.coerceAtLeast(0), 0)
+        val widthDp = resources.configuration.screenWidthDp
+        val columns = when {
+            widthDp >= 840 -> 4
+            widthDp >= 600 -> 3
+            widthDp >= 340 -> 2
+            else -> 1
+        }
+        var activeCard: View? = null
+        var row: LinearLayout? = null
+        var col = 0
+        for ((index, tab) in tabs.withIndex()) {
+            val targetRow = row ?: LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10) }
+            }.also {
+                tabCardsContainer.addView(it)
+                row = it
+            }
+            val card = layoutInflater.inflate(R.layout.item_tab_card, targetRow, false)
+            bindTabCard(card, index, tab)
+            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            if (col < columns - 1) lp.marginEnd = dp(10)
+            card.layoutParams = lp
+            targetRow.addView(card)
+            if (index == activeIndex) activeCard = card
+            col++
+            if (col == columns) {
+                col = 0
+                row = null
             }
         }
+        // Keep the last row's cards at column width instead of stretching them.
+        if (row != null && col > 0) {
+            while (col < columns) {
+                val spacer = View(this)
+                val lp = LinearLayout.LayoutParams(0, 1, 1f)
+                if (col < columns - 1) lp.marginEnd = dp(10)
+                spacer.layoutParams = lp
+                row.addView(spacer)
+                col++
+            }
+        }
+        if (scrollToActive) {
+            val target = activeCard ?: return
+            tabSwitcherScroll.post {
+                val rowTop = (target.parent as? View)?.top ?: 0
+                val top = (rowTop + target.top - dp(8)).coerceAtLeast(0)
+                tabSwitcherScroll.smoothScrollTo(0, top)
+            }
+        }
+    }
+
+    private fun bindTabCard(card: View, index: Int, tab: Tab) {
+        val active = index == activeIndex
+        card.isSelected = active
+        card.setBackgroundResource(
+            if (tab.private) R.drawable.gloam_tab_card_private else R.drawable.gloam_tab_card
+        )
+        card.findViewById<FrameLayout>(R.id.tab_card_preview).background = previewGradient(tab)
+
+        val title = tabLabel(tab)
+        val host = Shield.hostOf(tab.url)
+        val subtitle = when {
+            tab.isHome -> getString(if (tab.private) R.string.private_home else R.string.gloam_home)
+            host.isNotBlank() -> host
+            else -> displayUrl(tab).ifBlank {
+                getString(if (tab.private) R.string.private_window else R.string.new_tab)
+            }
+        }
+        val monogramSource = when {
+            tab.isHome -> ""
+            host.isNotBlank() -> host
+            else -> tab.title.ifBlank { tab.url }
+        }
+        val monogram = if (tab.isHome) {
+            "G"
+        } else {
+            monogramSource.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "G"
+        }
+
+        card.findViewById<TextView>(R.id.tab_card_monogram).text = monogram
+        card.findViewById<TextView>(R.id.tab_card_title).text = title
+        card.findViewById<TextView>(R.id.tab_card_host).apply {
+            text = subtitle
+            setTextColor(Color.parseColor(if (tab.private) "#9CA3FF" else "#5BA8FF"))
+        }
+        card.findViewById<View>(R.id.tab_card_active).visibility =
+            if (active) View.VISIBLE else View.GONE
+        card.findViewById<View>(R.id.tab_card_private).visibility =
+            if (tab.private) View.VISIBLE else View.GONE
+
+        card.contentDescription = buildString {
+            append(title)
+            append(", ")
+            append(subtitle)
+            if (active) {
+                append(", ")
+                append(getString(R.string.tab_active))
+            }
+        }
+        card.findViewById<View>(R.id.tab_card_close).setOnClickListener {
+            val wasLast = tabs.size <= 1
+            closeTab(index)
+            if (wasLast) hideTabSwitcher()
+        }
+        card.setOnClickListener {
+            hideTabSwitcher()
+            showTab(index)
+        }
+    }
+
+    private fun previewGradient(tab: Tab): GradientDrawable {
+        val accent = when {
+            tab.private -> Color.parseColor("#8B7BFF")
+            tab.isHome -> Color.parseColor("#5BA8FF")
+            else -> {
+                val key = Shield.hostOf(tab.url).ifBlank { tab.title.ifBlank { "gloam" } }
+                val palette = intArrayOf(
+                    Color.parseColor("#5BA8FF"),
+                    Color.parseColor("#7C5CFF"),
+                    Color.parseColor("#3DDC97"),
+                    Color.parseColor("#FF5C7A"),
+                    Color.parseColor("#FFB454"),
+                    Color.parseColor("#4FC3F7")
+                )
+                palette[(key.hashCode() and 0x7fffffff) % palette.size]
+            }
+        }
+        val base = if (tab.private) Color.parseColor("#141A33") else Color.parseColor("#0F1620")
+        return GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(blendArgb(base, accent, 0.42f), blendArgb(base, accent, 0.86f))
+        ).apply { cornerRadius = dp(12).toFloat() }
+    }
+
+    private fun blendArgb(from: Int, to: Int, ratio: Float): Int {
+        val inv = 1f - ratio
+        return Color.rgb(
+            (Color.red(from) * inv + Color.red(to) * ratio).toInt().coerceIn(0, 255),
+            (Color.green(from) * inv + Color.green(to) * ratio).toInt().coerceIn(0, 255),
+            (Color.blue(from) * inv + Color.blue(to) * ratio).toInt().coerceIn(0, 255)
+        )
     }
 
     private fun tabLabel(tab: Tab): String {
@@ -592,31 +745,6 @@ open class MainActivity : Activity() {
 
     private fun displayUrl(tab: Tab): String =
         if (!tab.isHome && tab.url.startsWith("http", ignoreCase = true)) tab.url else ""
-
-    private fun showTabsOverview() {
-        val rows = tabs.mapIndexed { i, t ->
-            val marker = if (i == activeIndex) "●  " else ""
-            val title = marker + tabLabel(t)
-            val subtitle = when {
-                t.private && t.isHome -> getString(R.string.private_window_on)
-                t.private -> "Private · " + displayUrl(t).ifBlank { "Private window" }
-                t.isHome -> "Gloam home"
-                else -> displayUrl(t)
-            }
-            title to subtitle
-        }
-        val builder = AlertDialog.Builder(this)
-            .setTitle(R.string.tabs)
-            .setAdapter(twoLineAdapter(rows)) { _, which -> showTab(which) }
-            .setNegativeButton(android.R.string.cancel, null)
-        if (privateWindow) {
-            builder.setPositiveButton(R.string.new_private_tab) { _, _ -> addTab(private = true) }
-        } else {
-            builder.setPositiveButton(R.string.new_tab) { _, _ -> addTab() }
-            builder.setNeutralButton(R.string.new_private_window) { _, _ -> openPrivateWindow() }
-        }
-        builder.show()
-    }
 
     private fun openPrivateWindow() {
         val intent = Intent(this, PrivateWindowActivity::class.java).apply {
@@ -717,7 +845,7 @@ open class MainActivity : Activity() {
                 omnibox.setText(displayUrl(tab))
                 updateNavButtons(tab)
             }
-            renderTabStrip()
+            refreshTabUi()
             if (!tab.private && !privateWindow && u.startsWith("http", ignoreCase = true)) {
                 injectAutofill(tab, u)
             }

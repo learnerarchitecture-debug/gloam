@@ -3,7 +3,7 @@
 **Gloam — The quiet browser. Built for architecture.**
 **Developed by Ayush Gupta** · © 2026 Ayush Gupta
 
-`Gloam.exe`, `GloamSetup-1.2.0.exe` and the generated uninstaller are signed
+`Gloam.exe`, `GloamSetup-1.2.1.exe` and the generated uninstaller are signed
 with the **Gloam Code Signing** certificate.
 
 | Field | Value |
@@ -39,7 +39,7 @@ build machine and in a password-protected PFX backup under
 # Current user only, no admin required:
 certutil -user -addstore Root apps\windows\signing\gloam-codesign.cer
 certutil -user -addstore TrustedPublisher apps\windows\signing\gloam-codesign.cer
-Get-AuthenticodeSignature .\GloamSetup-1.2.0.exe
+Get-AuthenticodeSignature .\GloamSetup-1.2.1.exe
 ```
 
 ## Using a CA-issued certificate instead
@@ -67,5 +67,5 @@ plain unsigned build.
 2. Signs `target\release\Gloam.exe` with SHA-256.
 3. Defines Inno Setup's `gloam` Sign Tool on the ISCC command line
    (`-sgloam=...`) and passes `/DSignToolName=gloam`, so Inno Setup signs both
-   `GloamSetup-1.2.0.exe` and `unins000.exe`.
+   `GloamSetup-1.2.1.exe` and `unins000.exe`.
 4. Prints the Authenticode status of the executable and installer.

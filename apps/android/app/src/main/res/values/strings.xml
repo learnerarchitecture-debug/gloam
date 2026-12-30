@@ -41,6 +41,18 @@
     <string name="add_login">Add login</string>
     <string name="add_details">Add contact details</string>
 
+    <!-- Card tab switcher -->
+    <string name="private_tabs">Private tabs</string>
+    <string name="gloam_home">Gloam home</string>
+    <string name="private_home">Private home</string>
+    <string name="tab_active">Active</string>
+    <string name="tab_private">Private</string>
+    <string name="close_tab_switcher">Close tabs</string>
+    <plurals name="tabs_open">
+        <item quantity="one">%1$d tab open</item>
+        <item quantity="other">%1$d tabs open</item>
+    </plurals>
+
     <!-- Sync -->
     <string name="sync_title">Sync with Gloam on Windows</string>
     <string name="sync_intro">Pair once with the code shown in Gloam on Windows (Settings → Device sync). Gloam then keeps bookmarks and history in sync over your local network. Private tabs and private windows are never synced.</string>
