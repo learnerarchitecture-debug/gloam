@@ -7,6 +7,7 @@ import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
@@ -36,7 +37,8 @@ object UpdateClient {
         val notes: String,
         val apkUrl: String,
         val apkName: String,
-        val apkSize: Long
+        val apkSize: Long,
+        val apkDigest: String
     )
 
     /**
@@ -63,13 +65,13 @@ object UpdateClient {
             }
         }
 
-        val release = best ?: return UpdateInfo(false, "", currentVersion, "", "", "", 0)
+        val release = best ?: return UpdateInfo(false, "", currentVersion, "", "", "", 0, "")
         val tag = release.optString("tag_name")
         val versionText = tag.removePrefix("v").removePrefix("V")
         val newer = compare(parseVersion(versionText), current) > 0
 
         val asset = pickApkAsset(release.optJSONArray("assets"))
-            ?: return UpdateInfo(false, tag, versionText, release.optString("body"), "", "", 0)
+            ?: return UpdateInfo(false, tag, versionText, release.optString("body"), "", "", 0, "")
 
         return UpdateInfo(
             available = newer,
@@ -78,7 +80,8 @@ object UpdateClient {
             notes = release.optString("body"),
             apkUrl = asset.optString("browser_download_url"),
             apkName = asset.optString("name"),
-            apkSize = asset.optLong("size", 0)
+            apkSize = asset.optLong("size", 0),
+            apkDigest = asset.optString("digest")
         )
     }
 
@@ -158,12 +161,14 @@ object UpdateClient {
 
     /**
      * Download the APK to [dest] and return it once complete. Verifies the file
-     * is a real APK (ZIP "PK" header) and matches the expected size when known.
+     * is a real APK (ZIP "PK" header), matches the expected size when known and
+     * matches the published `sha256:` digest when provided.
      */
     fun downloadApk(
         apkUrl: String,
         dest: File,
         expectedSize: Long,
+        expectedDigest: String,
         onProgress: (Int) -> Unit,
         isCancelled: () -> Boolean = { false }
     ): File {
@@ -186,6 +191,7 @@ object UpdateClient {
             }
             val total = if (conn.contentLengthLong > 0) conn.contentLengthLong else expectedSize
             var received = 0L
+            val sha256 = MessageDigest.getInstance("SHA-256")
             conn.inputStream.use { input ->
                 tmp.outputStream().use { output ->
                     val buffer = ByteArray(16 * 1024)
@@ -197,6 +203,7 @@ object UpdateClient {
                         val read = input.read(buffer)
                         if (read == -1) break
                         output.write(buffer, 0, read)
+                        sha256.update(buffer, 0, read)
                         received += read
                         if (total > 0) {
                             onProgress(((received * 100) / total).toInt().coerceIn(0, 100))
@@ -207,6 +214,15 @@ object UpdateClient {
             if (expectedSize > 0 && tmp.length() != expectedSize) {
                 tmp.delete()
                 throw UpdateException("The downloaded update was incomplete. Please try again.")
+            }
+            val expectedHex = expectedDigest.trim().lowercase()
+                .removePrefix("sha256:").trim()
+            if (expectedHex.isNotEmpty()) {
+                val actualHex = sha256.digest().joinToString("") { "%02x".format(it) }
+                if (actualHex != expectedHex) {
+                    tmp.delete()
+                    throw UpdateException("The downloaded update could not be verified. Please try again.")
+                }
             }
             // APK files are ZIP archives; a valid one starts with "PK".
             tmp.inputStream().use { input ->

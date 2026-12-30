@@ -15,6 +15,11 @@ WHAT THIS IS
 
 WHAT WORKS IN 1.1.0
   - Tabs, omnibox, back / forward / reload / home, bookmarks, menu shortcuts
+  - Instant new tabs: opening a new tab switches to it immediately and opens
+    Gloam's local start page with no network wait
+  - Check for updates: menu > Check for updates opens Settings > Updates and
+    starts a manual check right away; no source or configuration is ever
+    requested or shown
   - Full ad, tracker and scriptlet blocking across all websites with
     adblock-rust and the Gloam Shield suite: Gloam Base + EasyList,
     EasyPrivacy, uBlock Origin filters/privacy and Peter Lowe's list
@@ -34,8 +39,10 @@ WHAT WORKS IN 1.1.0
     the whole address
   - URL tracking-parameter cleaning and architecture bangs (gloam-url)
   - Private tabs on a separate WebView2 InPrivate profile, with tinted chrome
-    and a clear Private indicator; private tabs stay out of history and
-    session restore
+    and a clear Private indicator; private tabs open a dedicated private home
+    page (violet palette, lock hero, privacy explainer, private search and
+    bangs) with no bookmarks, widgets, notes, history or update card, and stay
+    out of history and session restore
   - Full dark mode for web pages (preferred colour scheme + auto-darkening
     script for light sites that do not ship dark styles)
   - Appearance themes, all dark: Blue Hour (default), Blueprint, Nocturne,
@@ -54,8 +61,9 @@ WHAT WORKS IN 1.1.0
     history merge both ways over Wi-Fi. Paired devices can be forgotten at
     any time. No account, no cloud relay and no telemetry.
   - Auto-update through GitHub: Gloam checks the public repository
-    learnerarchitecture-debug/gloam for newer Releases at startup (and from
-    Settings > Updates). When one exists, the new-tab page shows an update
+    learnerarchitecture-debug/gloam for newer Releases at startup and via
+    menu > Check for updates (which opens Settings > Updates and checks
+    immediately). When one exists, the new-tab page shows an update
     card with What's new, Download & install and Later. Gloam downloads the
     GloamSetup-*.exe asset directly from the Release over HTTPS, verifies its
     size, executable header and GitHub SHA-256 digest, runs the installer

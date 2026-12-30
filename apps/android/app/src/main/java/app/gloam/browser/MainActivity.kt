@@ -17,6 +17,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebChromeClient
@@ -26,12 +27,15 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
 
@@ -53,6 +57,7 @@ class MainActivity : Activity() {
     private lateinit var content: FrameLayout
     private lateinit var omnibox: EditText
     private lateinit var tabStrip: LinearLayout
+    private lateinit var tabStripScroll: HorizontalScrollView
     private lateinit var tabCount: Button
     private lateinit var progress: ProgressBar
     private lateinit var privateBanner: TextView
@@ -65,7 +70,8 @@ class MainActivity : Activity() {
         val view: WebView,
         var url: String = "",
         var title: String = "",
-        val private: Boolean = false
+        val private: Boolean = false,
+        @Volatile var isHome: Boolean = false
     )
 
     private val tabs = ArrayList<Tab>()
@@ -83,6 +89,7 @@ class MainActivity : Activity() {
         content = findViewById(R.id.content)
         omnibox = findViewById(R.id.omnibox)
         tabStrip = findViewById(R.id.tab_strip)
+        tabStripScroll = findViewById(R.id.tab_strip_scroll)
         tabCount = findViewById(R.id.btn_tabs)
         progress = findViewById(R.id.progress)
         privateBanner = findViewById(R.id.private_banner)
@@ -115,11 +122,10 @@ class MainActivity : Activity() {
             }
         })
 
-        val intentUrl = intent?.data?.toString()
+        val intentUrl = intent?.data?.toString()?.takeIf { it.isNotBlank() }
         if (tabs.isEmpty()) {
-            addTab(startUrl = intentUrl)
+            addTab(target = intentUrl)
         }
-        if (!intentUrl.isNullOrBlank()) loadInActiveTab(intentUrl)
 
         maybeCheckForUpdates()
     }
@@ -129,7 +135,7 @@ class MainActivity : Activity() {
         setIntent(intent)
         val url = intent.data?.toString()
         if (!url.isNullOrBlank()) {
-            addTab(startUrl = url)
+            addTab(target = url)
         }
     }
 
@@ -160,19 +166,36 @@ class MainActivity : Activity() {
 
     private fun activeTab(): Tab? = tabs.getOrNull(activeIndex)
 
-    private fun startUrl(): String {
-        val home = prefs.homePage
-        return if (home.isNotBlank()) home else "https://www.google.com"
+    /** Optional custom homepage from Settings; otherwise new tabs use Gloam home. */
+    private fun customHomeUrl(): String? {
+        val home = prefs.homePage.trim()
+        if (home.isEmpty()) return null
+        return if (home.startsWith("http://", ignoreCase = true) ||
+            home.startsWith("https://", ignoreCase = true)
+        ) home else "https://$home"
+    }
+
+    private fun isHomeUrl(url: String): Boolean =
+        url == HomePage.BASE_URL || url == "about:blank" || url.isEmpty() ||
+            url.startsWith("data:", ignoreCase = true)
+
+    private fun engineLabel(): String = when (prefs.searchEngine) {
+        "duckduckgo" -> "DuckDuckGo"
+        "brave" -> "Brave Search"
+        "bing" -> "Bing"
+        "startpage" -> "Startpage"
+        "wikipedia" -> "Wikipedia"
+        else -> "Google"
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun addTab(url: String? = null, startUrl: String? = null, private: Boolean = false) {
+    private fun addTab(target: String? = null, private: Boolean = false) {
         val web = WebView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.parseColor("#070A0F"))
+            setBackgroundColor(Color.parseColor(if (private) "#0A0C1A" else "#070A0F"))
             webViewClient = makeClient()
             webChromeClient = WebChromeClient()
             settings.apply {
@@ -195,10 +218,98 @@ class MainActivity : Activity() {
         }
         val tab = Tab(nextTabId++, web, private = private)
         tabs.add(tab)
+        // Switch to the new tab first — it is visible immediately — then load
+        // either the requested target or the local home screen (no network wait).
         showTab(tabs.lastIndex)
+        if (!target.isNullOrBlank()) {
+            loadInTab(tab, target)
+        } else if (!private) {
+            val custom = customHomeUrl()
+            if (custom != null) loadInTab(tab, custom) else showHome(tab)
+        } else {
+            // Private tabs always get the distinct private home screen.
+            showHome(tab)
+        }
+    }
+
+    /** Render the local start/home screen instantly in [tab] (normal or private variant). */
+    private fun showHome(tab: Tab) {
+        tab.isHome = true
+        tab.url = ""
+        tab.title = if (tab.private) getString(R.string.private_tab) else getString(R.string.new_tab)
+        runCatching { tab.view.addJavascriptInterface(HomeBridge(tab), "Gloam") }
+        val html = HomePage.html(tab.private, engineLabel(), prefs.shieldsEnabled, currentVersionName())
+        tab.view.loadDataWithBaseURL(HomePage.BASE_URL, html, "text/html", "utf-8", null)
+        if (activeTab()?.id == tab.id) {
+            omnibox.setText("")
+            btnBack.isEnabled = tab.view.canGoBack()
+            btnForward.isEnabled = tab.view.canGoForward()
+            updatePrivateBanner()
+        }
         renderTabStrip()
-        val target = url ?: startUrl
-        loadInActiveTab(target ?: startUrl())
+    }
+
+    private fun showHomeInActiveTab() {
+        val tab = activeTab() ?: return
+        showHome(tab)
+    }
+
+    /**
+     * JavaScript bridge for the local home page. It is only attached while a
+     * tab is showing the local home document and every method re-checks that,
+     * so ordinary websites can never reach it.
+     */
+    private inner class HomeBridge(private val tab: Tab) {
+
+        @JavascriptInterface
+        fun openInput(value: String?) {
+            if (!tab.isHome) return
+            val text = value?.trim().orEmpty()
+            if (text.isEmpty()) return
+            runOnUiThread { if (tab.isHome) loadInTab(tab, resolveInput(text)) }
+        }
+
+        @JavascriptInterface
+        fun openUrl(url: String?) {
+            if (!tab.isHome) return
+            val target = url?.trim().orEmpty()
+            if (!target.startsWith("http://", ignoreCase = true) &&
+                !target.startsWith("https://", ignoreCase = true)
+            ) return
+            runOnUiThread { if (tab.isHome) loadInTab(tab, target) }
+        }
+
+        @JavascriptInterface
+        fun action(name: String?) {
+            if (!tab.isHome) return
+            runOnUiThread {
+                if (!tab.isHome) return@runOnUiThread
+                when (name) {
+                    "bookmarks" -> showBookmarks()
+                    "history" -> showHistory()
+                    "sync" -> showSync()
+                    "settings" -> showSettings()
+                    "about" -> showAbout()
+                    "newtab" -> addTab()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun bookmarks(): String {
+            if (!tab.isHome) return "[]"
+            val arr = JSONArray()
+            for ((title, url) in store.bookmarks().take(6)) {
+                val host = Shield.hostOf(url)
+                arr.put(
+                    JSONObject()
+                        .put("title", title.ifBlank { host })
+                        .put("host", host)
+                        .put("url", url)
+                )
+            }
+            return arr.toString()
+        }
     }
 
     private fun closeTab(index: Int) {
@@ -230,6 +341,7 @@ class MainActivity : Activity() {
         btnBack.isEnabled = tab.view.canGoBack()
         btnForward.isEnabled = tab.view.canGoForward()
         updatePrivateBanner()
+        renderTabStrip()
     }
 
     private fun updatePrivateBanner() {
@@ -255,8 +367,14 @@ class MainActivity : Activity() {
 
                 addView(TextView(this@MainActivity).apply {
                     text = if (tab.private) "🔒 " + tabLabel(tab) else tabLabel(tab)
-                    setTextColor(if (index == activeIndex)
-                        Color.parseColor("#E8EDF3") else Color.parseColor("#A9B6C5"))
+                    setTextColor(
+                        when {
+                            index == activeIndex && tab.private -> Color.parseColor("#C7CBFF")
+                            index == activeIndex -> Color.parseColor("#E8EDF3")
+                            tab.private -> Color.parseColor("#9CA3FF")
+                            else -> Color.parseColor("#A9B6C5")
+                        }
+                    )
                     textSize = 12f
                     maxLines = 1
                     layoutParams = LinearLayout.LayoutParams(
@@ -292,17 +410,32 @@ class MainActivity : Activity() {
             setOnClickListener { addTab() }
         })
         tabCount.text = tabs.size.toString()
+        // Keep the active tab visible in the horizontally scrolling strip.
+        val activeChip = tabStrip.getChildAt(activeIndex)
+        if (activeChip != null) {
+            tabStripScroll.post {
+                val left = maxOf(0, activeChip.left - (12 * dp).toInt())
+                tabStripScroll.smoothScrollTo(left, 0)
+            }
+        }
     }
 
     private fun tabLabel(tab: Tab): String {
+        if (tab.isHome) {
+            return if (tab.private) getString(R.string.private_tab) else getString(R.string.new_tab)
+        }
         val t = tab.title.trim()
         if (t.isNotEmpty()) return t
         val h = Shield.hostOf(tab.url)
-        return if (h.isNotBlank()) h else getString(R.string.new_tab)
+        return if (h.isNotBlank()) h else if (tab.private) {
+            getString(R.string.private_tab)
+        } else {
+            getString(R.string.new_tab)
+        }
     }
 
     private fun displayUrl(tab: Tab): String =
-        if (tab.url.startsWith("http", ignoreCase = true)) tab.url else ""
+        if (!tab.isHome && tab.url.startsWith("http", ignoreCase = true)) tab.url else ""
 
     private fun showTabsOverview() {
         val labels = tabs.mapIndexed { i, t ->
@@ -357,23 +490,46 @@ class MainActivity : Activity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
             val tab = tabForView(view) ?: return
-            tab.url = url.orEmpty()
-            progress.visibility = View.VISIBLE
+            val u = url.orEmpty()
+            if (isHomeUrl(u)) {
+                tab.isHome = true
+                tab.url = ""
+                runCatching { view.addJavascriptInterface(HomeBridge(tab), "Gloam") }
+                progress.visibility = View.GONE
+            } else {
+                if (tab.isHome) {
+                    tab.isHome = false
+                    runCatching { view.removeJavascriptInterface("Gloam") }
+                }
+                tab.url = u
+                progress.visibility = View.VISIBLE
+            }
             if (activeTab()?.id == tab.id) omnibox.setText(displayUrl(tab))
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
             val tab = tabForView(view) ?: return
-            tab.url = url.orEmpty()
-            tab.title = view.title.orEmpty()
+            val u = url.orEmpty()
+            if (isHomeUrl(u)) {
+                tab.isHome = true
+                tab.url = ""
+                tab.title = if (tab.private) getString(R.string.private_tab) else getString(R.string.new_tab)
+            } else {
+                if (tab.isHome) {
+                    tab.isHome = false
+                    runCatching { view.removeJavascriptInterface("Gloam") }
+                }
+                tab.url = u
+                tab.title = view.title.orEmpty()
+                if (!tab.private && u.startsWith("http", ignoreCase = true)) {
+                    store.recordVisit(u, tab.title)
+                }
+            }
             progress.visibility = View.GONE
             if (activeTab()?.id == tab.id) {
                 omnibox.setText(displayUrl(tab))
                 btnBack.isEnabled = view.canGoBack()
                 btnForward.isEnabled = view.canGoForward()
-            }
-            if (!tab.private && url != null && url.startsWith("http", ignoreCase = true)) {
-                store.recordVisit(url, view.title.orEmpty())
             }
             renderTabStrip()
         }
@@ -418,11 +574,23 @@ class MainActivity : Activity() {
 
     private fun loadInActiveTab(url: String) {
         val tab = activeTab() ?: return
+        loadInTab(tab, url)
+    }
+
+    /** Navigate [tab] to an http(s) URL, detaching the local home bridge first. */
+    private fun loadInTab(tab: Tab, url: String) {
         val target = if (prefs.shieldsEnabled) Shield.cleanUrl(url) else url
+        if (tab.isHome) {
+            tab.isHome = false
+            runCatching { tab.view.removeJavascriptInterface("Gloam") }
+        }
         tab.url = target
+        tab.title = ""
         tab.view.loadUrl(target)
-        if (tab.private) {
-            // Private tabs never touch history; nothing to record.
+        if (activeTab()?.id == tab.id) {
+            omnibox.setText(displayUrl(tab))
+            btnBack.isEnabled = tab.view.canGoBack()
+            btnForward.isEnabled = tab.view.canGoForward()
         }
     }
 
@@ -430,24 +598,30 @@ class MainActivity : Activity() {
 
     private fun showMenu() {
         val items = arrayOf(
+            getString(R.string.new_tab),
+            getString(R.string.new_private_tab),
+            getString(R.string.home),
             getString(R.string.add_bookmark),
             getString(R.string.bookmarks),
             getString(R.string.history),
             getString(R.string.sync_with_windows),
-            getString(R.string.private_tab),
+            getString(R.string.check_updates),
             getString(R.string.settings),
             getString(R.string.about)
         )
         AlertDialog.Builder(this)
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> bookmarkCurrent()
-                    1 -> showBookmarks()
-                    2 -> showHistory()
-                    3 -> showSync()
-                    4 -> { addTab(private = true); renderTabStrip() }
-                    5 -> showSettings()
-                    6 -> showAbout()
+                    0 -> addTab()
+                    1 -> addTab(private = true)
+                    2 -> showHomeInActiveTab()
+                    3 -> bookmarkCurrent()
+                    4 -> showBookmarks()
+                    5 -> showHistory()
+                    6 -> showSync()
+                    7 -> checkForUpdates(silent = false)
+                    8 -> showSettings()
+                    9 -> showAbout()
                 }
             }
             .show()
@@ -481,7 +655,7 @@ class MainActivity : Activity() {
             .setTitle(R.string.bookmarks)
             .setItems(labels) { _, which ->
                 val (title, url) = items[which]
-                addTab(url = url)
+                addTab(target = url)
             }
             .setNeutralButton(R.string.remove_bookmark) { _, _ -> removeBookmarkDialog(items) }
             .show()
@@ -515,7 +689,7 @@ class MainActivity : Activity() {
             .setTitle(R.string.history)
             .setItems(labels) { _, which ->
                 val (url, _, _) = items[which]
-                addTab(url = url)
+                addTab(target = url)
             }
             .setNeutralButton(R.string.clear_history) { _, _ ->
                 AlertDialog.Builder(this)
@@ -726,8 +900,22 @@ class MainActivity : Activity() {
             setPadding(0, 16, 0, 0)
         }
         layout.addView(autoUpdate)
+        layout.addView(TextView(this).apply {
+            text = getString(R.string.update_settings_auto_desc)
+            setTextColor(Color.parseColor("#7D8A99"))
+            textSize = 11f
+            setPadding(0, 2, 0, 8)
+        })
+        val checkNow = Button(this).apply {
+            text = getString(R.string.check_updates)
+            setTextColor(Color.parseColor("#5BA8FF"))
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(0, 10, 0, 0)
+            isAllCaps = false
+        }
+        layout.addView(checkNow)
 
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle(R.string.settings)
             .setView(ScrollView(this).apply { addView(layout) })
             .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -739,7 +927,17 @@ class MainActivity : Activity() {
                 toast("Settings saved")
             }
             .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            .create()
+        checkNow.setOnClickListener {
+            prefs.homePage = home.text.toString()
+            prefs.shieldsEnabled = shields.isChecked
+            prefs.autoCheckUpdates = autoUpdate.isChecked
+            val sel = engineGroup.checkedRadioButtonId
+            if (sel >= 0) prefs.searchEngine = engineValues[sel]
+            dialog.dismiss()
+            checkForUpdates(silent = false)
+        }
+        dialog.show()
     }
 
     private fun showAbout() {
@@ -765,6 +963,7 @@ class MainActivity : Activity() {
 
     private fun checkForUpdates(silent: Boolean) {
         val current = currentVersionName()
+        if (!silent) toast(getString(R.string.update_checking))
         Thread {
             val result = try {
                 UpdateClient.check(current)
@@ -773,10 +972,16 @@ class MainActivity : Activity() {
             }
             runOnUiThread {
                 when {
-                    result == null -> if (!silent) toast("Could not check for updates right now.")
-                    result.available && result.tag.isNotBlank() &&
-                        result.tag != prefs.dismissedUpdateTag -> showUpdatePrompt(result)
-                    !silent -> toast("Gloam is up to date.")
+                    result == null -> if (!silent) toast(getString(R.string.update_check_failed))
+                    result.available && result.tag.isNotBlank() -> {
+                        // A manual check always shows the prompt, even if the
+                        // user previously chose "Later"; startup checks stay quiet
+                        // for a dismissed release tag.
+                        if (!silent || result.tag != prefs.dismissedUpdateTag) {
+                            showUpdatePrompt(result)
+                        }
+                    }
+                    !silent -> toast(getString(R.string.update_up_to_date))
                 }
             }
         }.start()
@@ -847,7 +1052,7 @@ class MainActivity : Activity() {
         val dest = File(filesDir, "updates/$safeName")
         Thread {
             try {
-                val file = UpdateClient.downloadApk(info.apkUrl, dest, info.apkSize, { pct ->
+                val file = UpdateClient.downloadApk(info.apkUrl, dest, info.apkSize, info.apkDigest, { pct ->
                     runOnUiThread {
                         progressBar.progress = pct
                         label.text = getString(R.string.update_downloading, pct)

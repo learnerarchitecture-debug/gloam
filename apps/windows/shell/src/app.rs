@@ -57,6 +57,7 @@ pub const CMD_ABOUT: u32 = 3006;
 pub const CMD_TOGGLE_SHIELDS: u32 = 3007;
 pub const CMD_EXIT: u32 = 3008;
 pub const CMD_HISTORY: u32 = 3009;
+pub const CMD_CHECK_UPDATES: u32 = 3010;
 
 const VK_RETURN: i32 = 0x0D;
 const VK_ESCAPE: i32 = 0x1B;
@@ -997,6 +998,20 @@ impl App {
         };
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
+        // Switch to the new tab immediately: hide every existing WebView and
+        // retint the chrome before the new controller finishes creating, so the
+        // window never sits on the old tab while WebView2 spins up.
+        let active = self.active;
+        for (i, tab) in self.tabs.iter().enumerate() {
+            if let Some(controller) = &tab.controller {
+                unsafe {
+                    let _ = controller.SetIsVisible(i == active);
+                }
+            }
+        }
+        self.apply_theme();
+        self.sync_omnibox();
+        self.refresh_ui();
         if let Err(err) = self.create_controller(id) {
             if let Some(index) = self.tab_index(id) {
                 self.tabs.remove(index);
@@ -1005,6 +1020,14 @@ impl App {
                 self.new_tab(false, None);
             } else {
                 self.active = self.active.min(self.tabs.len() - 1);
+                let active = self.active;
+                for (i, tab) in self.tabs.iter().enumerate() {
+                    if let Some(controller) = &tab.controller {
+                        unsafe {
+                            let _ = controller.SetIsVisible(i == active);
+                        }
+                    }
+                }
             }
             show_fatal(self.hwnd, &format!("Gloam could not open a new tab.\n\n{err}"));
         }
@@ -2388,7 +2411,13 @@ impl App {
         let with_history = matches!(page, InternalPage::Settings { .. });
         let config = self.page_config(private, focus, with_history);
         match page {
-            InternalPage::Start { .. } => pages::start_page(&config),
+            InternalPage::Start { .. } => {
+                if private {
+                    pages::private_start_page(&config)
+                } else {
+                    pages::start_page(&config)
+                }
+            }
             InternalPage::Settings { .. } => crate::settings_page::settings_page(&config),
             InternalPage::Recipes => {
                 let cards = self.recipes.recipe_cards();
@@ -2602,6 +2631,12 @@ impl App {
                 if let Some(tab_id) = self.active_tab().map(|tab| tab.id) {
                     self.show_internal(tab_id, InternalPage::About);
                 }
+            }
+            CMD_CHECK_UPDATES => {
+                if let Some(tab_id) = self.active_tab().map(|tab| tab.id) {
+                    self.show_internal(tab_id, InternalPage::Settings { focus: Some("updates") });
+                }
+                self.start_update_check(true);
             }
             CMD_TOGGLE_SHIELDS => self.toggle_shields(),
             CMD_EXIT => {

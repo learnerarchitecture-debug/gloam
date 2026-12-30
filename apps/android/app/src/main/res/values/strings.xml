@@ -58,4 +58,9 @@
     <string name="update_allow_install">To finish, allow Gloam to install updates, then tap Update again.</string>
     <string name="update_settings_auto">Check for updates automatically</string>
     <string name="update_settings_auto_desc">Looks for a newer version when Gloam starts. You can update from the prompt.</string>
+    <string name="check_updates">Check for updates</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_up_to_date">Gloam is up to date.</string>
+    <string name="update_check_failed">Could not check for updates right now.</string>
+    <string name="new_private_tab">New private tab</string>
 </resources>

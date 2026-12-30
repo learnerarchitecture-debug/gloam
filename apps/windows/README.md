@@ -51,13 +51,19 @@ Copyright `© 2026 Ayush Gupta` · Version `1.1.0` · Comments
 - **Browser chrome:** tabs (closable, activate by click), new-tab button,
   omnibox with Enter-to-navigate/resolve, back / forward / reload / home,
   Shields badge, Private tab button, bookmark star, Settings gear, menu with
-  History and Settings (`Ctrl+,`).
+  New tab / New private tab / Bookmarks / History / Settings (`Ctrl+,`) /
+  Toggle shields / Recipes log / **Check for updates** / About Gloam / Exit.
+  Opening a new tab switches to it immediately: existing tab WebViews are
+  hidden and the chrome retinted before the new WebView2 controller finishes
+  creating.
 - **Tabs & private tabs:** each tab owns a WebView2 controller. Private tabs use
   a separate WebView2 InPrivate profile (no shared cookies/cache with normal
-  tabs), tint the whole chrome toward the private hue, and show a lock glyph, a
-  private tab accent line and a `Private tab` pill plus banner on the start page.
-  Private tabs are excluded from history recording and session restore and are
-  never written to `session.json`.
+  tabs), tint the whole chrome toward the private hue, and open a **dedicated
+  private home page** instead of the normal start page — violet private palette,
+  lock hero, privacy explainer, private search and architecture bangs, with no
+  bookmarks, widgets, notes, history or update card. Private tabs are excluded
+  from history recording and session restore and are never written to
+  `session.json`.
 - **Full ad, tracker & scriptlet blocking (Gloam Shield):** every HTTP(S)/WS(S)
   request is checked by `gloam-filter` (real `adblock-rust 0.14.0`) against the
   bundled suite: Gloam Base plus EasyList, EasyPrivacy, uBlock Origin filters
@@ -162,8 +168,9 @@ Copyright `© 2026 Ayush Gupta` · Version `1.1.0` · Comments
   at 512 KB.
 - **Updates through GitHub (native auto-update):** `update.rs` checks the public
   repository slug (built-in default `learnerarchitecture-debug/gloam`; the
-  source is never shown or linked in the app) once at startup and on demand
-  over WinHTTP:
+  source is never shown or linked in the app) once at startup and on demand —
+  menu → **Check for updates** opens Settings → Updates and starts a manual
+  check immediately — over WinHTTP:
   `GET https://api.github.com/repos/{owner}/{repo}/releases?per_page=20`.
   Drafts/prereleases are ignored, releases are ordered by semantic version and
   compared with the installed version (`1.1.0`). When a newer release has a
@@ -274,7 +281,7 @@ apps/windows/
       ui.rs                    # native Win32 chrome layout, paint, hit-test, menu
       theme.rs                 # themes (Blue Hour/Blueprint/Nocturne/Aurora), settings
       pages.rs                 # shared page CSS + Recipes / About pages
-      start_page.rs            # gloam://start page
+      start_page.rs            # gloam://start page (normal + dedicated private home)
       settings_page.rs         # gloam://settings page
       dark.rs                  # full-dark content script
       shields.rs               # document-start cosmetic-filtering agent (+ YouTube script)
@@ -282,6 +289,7 @@ apps/windows/
       history.rs               # local history store (+ merge for sync)
       session.rs               # session restore store
       sync.rs                  # LAN sync server, one-time pairing, device tokens
+      update.rs                # hidden-source release check, download, SHA-256 verify, silent install
       web/
         settings.js            # Settings page logic
         settings.css           # Settings page styles

@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::app::{App, CMD_ABOUT, CMD_BOOKMARKS, CMD_EXIT, CMD_HISTORY, CMD_NEW_PRIVATE_TAB, CMD_NEW_TAB, CMD_RECIPES, CMD_SETTINGS, CMD_TOGGLE_SHIELDS, InternalPage};
+use crate::app::{App, CMD_ABOUT, CMD_BOOKMARKS, CMD_CHECK_UPDATES, CMD_EXIT, CMD_HISTORY, CMD_NEW_PRIVATE_TAB, CMD_NEW_TAB, CMD_RECIPES, CMD_SETTINGS, CMD_TOGGLE_SHIELDS, InternalPage};
 
 pub const GLYPH_BACK: &str = "\u{E72B}";
 pub const GLYPH_FORWARD: &str = "\u{E72A}";
@@ -519,6 +519,7 @@ pub fn show_menu(hwnd: HWND, x: i32, y: i32) {
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, CMD_TOGGLE_SHIELDS as usize, w!("Toggle shields"));
         let _ = AppendMenuW(menu, MF_STRING, CMD_RECIPES as usize, w!("Recipes log"));
+        let _ = AppendMenuW(menu, MF_STRING, CMD_CHECK_UPDATES as usize, w!("Check for updates"));
         let _ = AppendMenuW(menu, MF_STRING, CMD_ABOUT as usize, w!("About Gloam"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, CMD_EXIT as usize, w!("Exit"));

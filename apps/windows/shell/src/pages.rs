@@ -14,7 +14,7 @@ use crate::sync::SyncInfo;
 use crate::theme::{Bookmark, ThemeInfo, WidgetPrefs};
 use crate::update::UpdateInfo;
 
-pub use crate::start_page::start_page;
+pub use crate::start_page::{private_start_page, start_page};
 
 /// Maximum number of history rows embedded in the Settings page config.
 pub const HISTORY_PAGE_LIMIT: usize = 500;

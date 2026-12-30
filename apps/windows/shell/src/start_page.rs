@@ -572,3 +572,188 @@ pub fn start_page(config: &PageConfig) -> String {
     out.push_str("</script>\n</body>\n</html>\n");
     out
 }
+
+fn private_styles() -> &'static str {
+    r##"
+    body.private-home { background: color-mix(in srgb, var(--private, #9CA3FF) 9%, var(--bg, #070A0F)); }
+    body.private-home .grid-bg {
+      background-image:
+        linear-gradient(color-mix(in srgb, var(--private, #9CA3FF) 8%, transparent) 1px, transparent 1px),
+        linear-gradient(90deg, color-mix(in srgb, var(--private, #9CA3FF) 8%, transparent) 1px, transparent 1px);
+    }
+    body.private-home .glow {
+      background:
+        radial-gradient(58% 62% at 24% 6%, color-mix(in srgb, var(--private, #9CA3FF) 26%, transparent), transparent 72%),
+        radial-gradient(46% 56% at 82% 2%, color-mix(in srgb, var(--blueprint, #5BA8FF) 14%, transparent), transparent 70%);
+    }
+    .private-home .brand-mark { background: linear-gradient(120deg, var(--private, #9CA3FF), var(--blueprint, #5BA8FF)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .private-home .eyebrow { color: var(--private, #9CA3FF); }
+    .private-badge {
+      display: inline-flex; align-items: center; gap: 7px;
+      border: 1px solid color-mix(in srgb, var(--private, #9CA3FF) 55%, var(--line, #243041));
+      background: color-mix(in srgb, var(--private, #9CA3FF) 13%, var(--surface, #0F1620));
+      color: var(--private, #9CA3FF); border-radius: 999px; padding: 7px 12px;
+      font-size: 12px; font-weight: 700; letter-spacing: .02em;
+    }
+    .private-badge svg { width: 13px; height: 13px; display: block; }
+    .private-hero { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; padding: 6px 0 2px; }
+    .private-lock {
+      width: 60px; height: 60px; border-radius: 19px; display: grid; place-items: center;
+      background: color-mix(in srgb, var(--private, #9CA3FF) 16%, var(--surface, #0F1620));
+      border: 1px solid color-mix(in srgb, var(--private, #9CA3FF) 55%, var(--line, #243041));
+      color: var(--private, #9CA3FF);
+      box-shadow: 0 18px 50px color-mix(in srgb, var(--private, #9CA3FF) 20%, transparent);
+    }
+    .private-lock svg { width: 29px; height: 29px; display: block; }
+    .private-hero h1 { margin: 0; font-size: clamp(34px, 5vw, 56px); line-height: 1.02; letter-spacing: -.045em; }
+    .private-lede { margin: 0; max-width: 720px; color: var(--muted, #7D8A99); font-size: 15px; line-height: 1.62; }
+    .private-search { width: 100%; max-width: 840px; margin-top: 4px; border-color: color-mix(in srgb, var(--private, #9CA3FF) 35%, var(--line, #243041)); }
+    .private-search:focus-within { border-color: var(--private, #9CA3FF); }
+    .private-search button { background: var(--private, #9CA3FF); color: #0B1119; }
+    .private-home .bang:hover { border-color: var(--private, #9CA3FF); }
+    .private-home button.pill:hover { border-color: color-mix(in srgb, var(--private, #9CA3FF) 55%, var(--line, #243041)); }
+    .private-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .private-card {
+      border: 1px solid color-mix(in srgb, var(--private, #9CA3FF) 28%, var(--line, #243041));
+      background: color-mix(in srgb, var(--private, #9CA3FF) 6%, var(--surface, #0F1620));
+      border-radius: 16px; padding: 15px 16px; display: flex; flex-direction: column; gap: 7px;
+    }
+    .private-card h2 { margin: 0; font-size: 11.5px; letter-spacing: .13em; text-transform: uppercase; color: var(--private, #9CA3FF); font-weight: 700; }
+    .private-card p { margin: 0; color: var(--muted, #7D8A99); font-size: 13px; line-height: 1.55; }
+    .private-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .private-home footer { border-top-color: color-mix(in srgb, var(--private, #9CA3FF) 24%, var(--line, #243041)); }
+    "##
+}
+
+const LOCK_SVG: &str = r##"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.6a4 4 0 0 1 8 0v2.9"/><circle cx="12" cy="15.5" r="1.2" fill="currentColor" stroke="none"/></svg>"##;
+
+/// Dedicated private-tab start page. Deliberately different from the normal
+/// start page: private-tinted Blue Hour palette, a lock hero and privacy
+/// explainer, private search with architecture bangs, and no bookmarks,
+/// widgets, notes, history or update banner.
+pub fn private_start_page(config: &PageConfig) -> String {
+    let c = &config.theme.colors;
+    let mut out = String::with_capacity(14_000);
+    out.push_str("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
+    out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
+    out.push_str("<title>Private tab · Gloam</title>\n<style>");
+    out.push_str(base_styles());
+    out.push_str(private_styles());
+    out.push_str(&format!(
+        ":root{{--bg:{};--chrome:{};--toolbar:{};--surface:{};--panel:{};--line:{};--text:{};--muted:{};--accent:{};--accent-ink:#FFFFFF;--accent2:{};--signal:{};--blueprint:{};--private:{};}}",
+        html_escape(&c.bg),
+        html_escape(&c.chrome),
+        html_escape(&c.toolbar),
+        html_escape(&c.surface),
+        html_escape(&c.panel),
+        html_escape(&c.line),
+        html_escape(&c.text),
+        html_escape(&c.muted),
+        html_escape(&c.accent),
+        html_escape(&c.accent2),
+        html_escape(&c.signal),
+        html_escape(&c.blueprint),
+        html_escape(&c.private),
+    ));
+    out.push_str("</style>\n</head>\n");
+    out.push_str(&format!(
+        "<body class=\"private-home\">\n<div class=\"glow\"></div><div class=\"grid-bg\"></div>\n<main>\n"
+    ));
+
+    out.push_str("<header class=\"topbar\">\n");
+    out.push_str("  <div class=\"brand\"><span class=\"brand-mark\">gloam</span><span class=\"tagline\">The quiet browser. Built for architecture.</span></div>\n");
+    out.push_str(&format!(
+        "  <div class=\"top-actions\"><span class=\"private-badge\">{} Private tab</span><button class=\"pill\" type=\"button\" data-open-page=\"settings\">Settings</button><button class=\"pill\" type=\"button\" data-open-page=\"about\">About</button></div>\n",
+        LOCK_SVG
+    ));
+    out.push_str("</header>\n");
+
+    out.push_str("<section class=\"private-hero\">\n");
+    out.push_str(&format!("  <div class=\"private-lock\">{}</div>\n", LOCK_SVG));
+    out.push_str(&format!(
+        "  <div class=\"eyebrow\">Private tab · {} · separate InPrivate profile</div>\n",
+        html_escape(&config.theme.name)
+    ));
+    out.push_str("  <h1>Off the record.</h1>\n");
+    out.push_str("  <p class=\"private-lede\">Pages you open in this tab stay out of your history, bookmarks, sync and new-tab page. Cookies and site data live only in this private InPrivate profile and are discarded when the tab closes.</p>\n");
+    out.push_str("  <form class=\"searchbar private-search\" id=\"search-form\" autocomplete=\"off\">\n");
+    out.push_str("    <span class=\"search-glyph\">⌕</span>\n");
+    out.push_str("    <input id=\"search-input\" placeholder=\"Search privately, type a site, or try !archdaily brutalism\" aria-label=\"Search privately or enter address\">\n");
+    out.push_str("    <button type=\"submit\">Search privately</button>\n");
+    out.push_str("  </form>\n");
+    out.push_str("  <div class=\"bangs\" id=\"bangs\"></div>\n");
+    out.push_str("</section>\n");
+
+    out.push_str("<section class=\"private-grid\" aria-label=\"Private tab details\">\n");
+    out.push_str("  <article class=\"private-card\"><h2>Not in history</h2><p>Private tab visits are never written to history and never appear as suggestions.</p></article>\n");
+    out.push_str("  <article class=\"private-card\"><h2>Never synced</h2><p>Bookmarks and history sync with your phone skips private tabs entirely. They are never recorded or synced.</p></article>\n");
+    out.push_str("  <article class=\"private-card\"><h2>InPrivate profile</h2><p>A separate WebView2 InPrivate profile keeps this tab's cookies, cache and site data apart from normal tabs.</p></article>\n");
+    out.push_str("</section>\n");
+
+    out.push_str("<section class=\"private-actions\">\n");
+    out.push_str("  <button class=\"pill\" type=\"button\" data-open-page=\"privacy\">Privacy &amp; shields</button>\n");
+    out.push_str("  <button class=\"pill\" type=\"button\" data-open-page=\"sync\">Device sync</button>\n");
+    out.push_str("  <button class=\"pill\" type=\"button\" data-open-page=\"settings\">Settings</button>\n");
+    out.push_str("  <button class=\"pill\" type=\"button\" data-open-page=\"about\">About Gloam</button>\n");
+    out.push_str("</section>\n");
+
+    out.push_str("<footer>\n");
+    out.push_str("  <span>Developed by Ayush Gupta · © 2026 Ayush Gupta</span>\n");
+    out.push_str(&format!(
+        "  <span>Gloam v{} · Private tab · not saved · never synced</span>\n",
+        html_escape(&config.version)
+    ));
+    out.push_str("</footer>\n</main>\n");
+    out.push_str("<script>");
+    out.push_str(private_script());
+    out.push_str("</script>\n</body>\n</html>\n");
+    out
+}
+
+fn private_script() -> &'static str {
+    r##"
+    (function () {
+      "use strict";
+      function post(msg) {
+        try {
+          if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(JSON.stringify(msg));
+        } catch (_) {}
+      }
+      function esc(value) {
+        return String(value == null ? "" : value).replace(/[&<>"']/g, function (c) {
+          return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[c];
+        });
+      }
+      const bangs = document.getElementById("bangs");
+      if (bangs) {
+        const chips = [
+          ["!archdaily", "ArchDaily", "https://www.archdaily.com/"],
+          ["!dezeen", "Dezeen", "https://www.dezeen.com/"],
+          ["!divisare", "Divisare", "https://divisare.com/"],
+          ["!detail", "Detail", "https://www.detail.de/en/"],
+          ["!codes", "UpCodes", "https://up.codes/"],
+          ["!bimobject", "BIMobject", "https://www.bimobject.com/en/"],
+          ["!speckle", "Speckle", "https://speckle.systems/"]
+        ];
+        bangs.innerHTML = chips.map(function (chip) {
+          return '<button class="bang" type="button" data-url="' + esc(chip[2]) + '" title="Open ' + esc(chip[1]) + ' privately">' + esc(chip[0]) + " " + esc(chip[1]) + "</button>";
+        }).join("");
+        bangs.querySelectorAll(".bang").forEach(function (btn) {
+          btn.addEventListener("click", function () { post({ action: "open", value: btn.dataset.url }); });
+        });
+      }
+      const form = document.getElementById("search-form");
+      if (form) {
+        form.addEventListener("submit", function (event) {
+          event.preventDefault();
+          const input = document.getElementById("search-input");
+          const value = input.value.trim();
+          if (value) post({ action: "navigate", value: value });
+        });
+      }
+      document.querySelectorAll("[data-open-page]").forEach(function (btn) {
+        btn.addEventListener("click", function () { post({ action: "open-page", value: btn.dataset.openPage }); });
+      });
+    })();
+    "##
+}
