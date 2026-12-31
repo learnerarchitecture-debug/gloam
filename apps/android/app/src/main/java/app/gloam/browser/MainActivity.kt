@@ -2,7 +2,6 @@ package app.gloam.browser
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
@@ -15,7 +14,6 @@ import android.os.Looper
 import android.provider.Settings
 import android.text.Editable
 import android.text.InputType
-import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.GestureDetector
 import android.view.Gravity
@@ -35,18 +33,13 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.BaseAdapter
-import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.RadioButton
-import android.widget.RadioGroup
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import androidx.core.content.FileProvider
 import org.json.JSONArray
@@ -608,6 +601,17 @@ open class MainActivity : Activity() {
         var downY = 0f
         var downX = 0f
         var pulledFromTop = false
+        // Per-site zoom: capture a two-finger pinch and remember the scale for
+        // this host; applySiteZoom() restores it on the next load.
+        var pinching = false
+        var pinchBaseDist = 0f
+        var pinchBaseScale = 1f
+        fun pointerDistance(e: MotionEvent): Float {
+            if (e.pointerCount < 2) return 0f
+            val dx = e.getX(0) - e.getX(1)
+            val dy = e.getY(0) - e.getY(1)
+            return kotlin.math.hypot(dx, dy)
+        }
         web.setOnTouchListener { _, event ->
             edgeSwipe.onTouchEvent(event)
             when (event.actionMasked) {
@@ -615,6 +619,26 @@ open class MainActivity : Activity() {
                     downY = event.y
                     downX = event.x
                     pulledFromTop = web.scrollY <= 0
+                    pinching = false
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (event.pointerCount == 2) {
+                        pinching = true
+                        pinchBaseDist = pointerDistance(event)
+                        pinchBaseScale = prefs.siteZoom(Shield.hostOf(web.url.orEmpty()))
+                    }
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    if (pinching) {
+                        val d = pointerDistance(event)
+                        if (pinchBaseDist > 0 && d > 0) {
+                            val scale =
+                                (pinchBaseScale * d / pinchBaseDist).coerceIn(0.4f, 4f)
+                            val host = Shield.hostOf(web.url.orEmpty())
+                            if (host.isNotBlank()) prefs.setSiteZoom(host, scale)
+                        }
+                        pinching = false
+                    }
                 }
                 MotionEvent.ACTION_UP -> {
                     if (pulledFromTop && event.y - downY > dp(130) &&
@@ -622,6 +646,7 @@ open class MainActivity : Activity() {
                     ) {
                         web.reload()
                     }
+                    pinching = false
                 }
             }
             false
@@ -2761,112 +2786,6 @@ open class MainActivity : Activity() {
             delta < 86_400 -> "${delta / 3600}h ago"
             delta < 7 * 86_400 -> "${delta / 86_400}d ago"
             else -> "${delta / (7 * 86_400)}w ago"
-        }
-    }
-
-    // ------------------------------------------------- legacy dialog helpers
-    // These back the flows that have not yet been migrated to the bottom-sheet
-    // / panel-tab system. They are being replaced incrementally; new UI should
-    // use openSheet / openPanelTab and the GloamUi factories.
-
-    @Suppress("DEPRECATION")
-    private fun dialogBody(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(20), dp(8), dp(20), dp(4))
-        layoutParams = ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-    }
-
-    @Suppress("DEPRECATION")
-    private fun scrollDialogView(view: View): ScrollView = ScrollView(this).apply {
-        isFillViewport = false
-        addView(view, ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-    }
-
-    @Suppress("DEPRECATION")
-    private fun infoText(text: String): TextView = TextView(this).apply {
-        this.text = text
-        setTextColor(Color.parseColor(GloamUi.TEXT_SECONDARY))
-        textSize = 13f
-        setLineSpacing(0f, 1.2f)
-        setPadding(0, dp(2), 0, dp(10))
-    }
-
-    @Suppress("DEPRECATION")
-    private fun label(text: String): TextView = TextView(this).apply {
-        this.text = text
-        setTextColor(Color.parseColor(GloamUi.TEXT_SECONDARY))
-        textSize = 12f
-        setPadding(0, dp(8), 0, dp(4))
-    }
-
-    @Suppress("DEPRECATION")
-    private fun field(
-        hint: String,
-        value: String = "",
-        inputType: Int = InputType.TYPE_CLASS_TEXT
-    ): EditText = EditText(this).apply {
-        this.hint = hint
-        setText(value)
-        this.inputType = inputType
-        isSingleLine = true
-        setTextColor(Color.parseColor(GloamUi.TEXT))
-        setHintTextColor(Color.parseColor(GloamUi.TEXT_MUTED))
-        textSize = 14f
-        setBackgroundResource(R.drawable.gloam_field)
-        setPadding(dp(12), dp(10), dp(12), dp(10))
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(8) }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun actionRowButton(text: String): Button = Button(this).apply {
-        this.text = text
-        isAllCaps = false
-        gravity = Gravity.START or Gravity.CENTER_VERTICAL
-        setTextColor(Color.parseColor(GloamUi.TEXT))
-        textSize = 14f
-        setBackgroundResource(R.drawable.gloam_row)
-        setPadding(dp(14), dp(12), dp(14), dp(12))
-        minHeight = 0
-        minimumHeight = 0
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(8) }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun twoLineAdapter(rows: List<Pair<String, String>>): BaseAdapter {
-        return object : BaseAdapter() {
-            override fun getCount(): Int = rows.size
-            override fun getItem(position: Int): Any = rows[position]
-            override fun getItemId(position: Int): Long = position.toLong()
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-                val view = convertView ?: layoutInflater.inflate(
-                    android.R.layout.simple_list_item_2, parent, false
-                )
-                val text1 = view.findViewById<TextView>(android.R.id.text1)
-                val text2 = view.findViewById<TextView>(android.R.id.text2)
-                text1.text = rows[position].first
-                text1.setTextColor(Color.parseColor(GloamUi.TEXT))
-                text1.textSize = 15f
-                text1.maxLines = 2
-                text1.ellipsize = TextUtils.TruncateAt.END
-                text2.text = rows[position].second
-                text2.setTextColor(Color.parseColor(GloamUi.TEXT_SECONDARY))
-                text2.textSize = 12f
-                text2.maxLines = 2
-                text2.ellipsize = TextUtils.TruncateAt.END
-                return view
-            }
         }
     }
 

@@ -108,6 +108,137 @@ object HomePage {
 </script>
 """
 
+    private const val WIDGET_CSS = """
+.tools { display: grid; gap: 12px; grid-template-columns: 1fr; min-width: 0; }
+@media (min-width: 620px) { .tools { grid-template-columns: 1fr 1fr; align-items: start; } }
+.widget { border: 1px solid var(--line); background: var(--surface); border-radius: 16px; padding: 14px; min-width: 0; }
+.widget-title { margin: 0 0 11px; font-size: 10.5px; letter-spacing: .13em; text-transform: uppercase; color: var(--dim); font-weight: 800; }
+.calc-display { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 13px; text-align: right; font-size: 22px; line-height: 1.2; min-height: 30px; color: var(--text); overflow-x: auto; white-space: nowrap; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.calc-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-top: 10px; }
+.calc-grid button { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 11px; min-height: 44px; font-size: 16px; font-weight: 600; padding: 0; }
+.calc-grid button:active { border-color: var(--accent); }
+.calc-grid button.op { color: var(--accent); }
+.calc-grid button.util { color: var(--muted); }
+.calc-grid button.eq { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 800; }
+.calc-grid button.zero { grid-column: span 2; }
+.conv-field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 9px; min-width: 0; }
+.conv-field label { font-size: 9.5px; text-transform: uppercase; letter-spacing: .1em; color: var(--dim); font-weight: 700; }
+.conv-field input, .conv-field select { background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 9px 10px; font-size: 14px; width: 100%; min-width: 0; }
+.conv-result { font-family: ui-monospace, Menlo, Consolas, monospace; }
+.conv-swap { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 9px; min-height: 34px; font-size: 12px; font-weight: 700; margin-bottom: 9px; width: 100%; }
+.conv-swap:active { border-color: var(--accent); color: var(--text); }
+"""
+
+    private const val WIDGET_JS = """
+<script>
+(function () {
+  "use strict";
+  var display = document.getElementById("calc-display");
+  var grid = document.getElementById("calc-grid");
+  if (display && grid) {
+    var expr = "";
+    var layout = [
+      ["C","util"],["⌫","util"],["%","op"],["÷","op"],
+      ["7",""],["8",""],["9",""],["×","op"],
+      ["4",""],["5",""],["6",""],["−","op"],
+      ["1",""],["2",""],["3",""],["+","op"],
+      ["0","zero"],[".",""],["=","eq"]
+    ];
+    layout.forEach(function (item) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = item[0];
+      if (item[1]) b.className = item[1];
+      b.addEventListener("click", function () { press(item[0]); });
+      grid.appendChild(b);
+    });
+    function press(k) {
+      if (k === "C") expr = "";
+      else if (k === "⌫") expr = expr.slice(0, -1);
+      else if (k === "=") { var r = evaluate(expr); if (r !== null) expr = fmt(r); }
+      else expr += k;
+      render();
+    }
+    function render() { display.textContent = expr === "" ? "0" : expr; }
+    function evaluate(e) {
+      if (!e) return null;
+      var js = e.replace(/×/g, "*").replace(/÷/g, "/").replace(/−/g, "-");
+      if (!/^[0-9+\-*/%.() ]+$/.test(js)) return null;
+      try {
+        var v = Function("return (" + js + ")")();
+        if (typeof v === "number" && isFinite(v)) return v;
+      } catch (err) {}
+      return null;
+    }
+    function fmt(n) { return String(Math.round(n * 1e10) / 1e10); }
+    render();
+  }
+})();
+(function () {
+  "use strict";
+  var catEl = document.getElementById("conv-cat");
+  var valEl = document.getElementById("conv-value");
+  var fromEl = document.getElementById("conv-from");
+  var toEl = document.getElementById("conv-to");
+  var resEl = document.getElementById("conv-result");
+  var swapEl = document.getElementById("conv-swap");
+  if (!catEl || !valEl || !fromEl || !toEl || !resEl) return;
+  var FACTORS = {
+    Length: { m:1, km:1000, cm:0.01, mm:0.001, mi:1609.344, yd:0.9144, ft:0.3048, in:0.0254, nmi:1852 },
+    Area: { "m²":1, "km²":1000000, "cm²":0.0001, "mm²":0.000001, "mi²":2589988.110336, "yd²":0.83612736, "ft²":0.09290304, "in²":0.00064516, ha:10000, acre:4046.8564224 },
+    Mass: { kg:1, g:0.001, mg:0.000001, t:1000, lb:0.45359237, oz:0.028349523125, st:6.35029318 },
+    Volume: { L:1, mL:0.001, "m³":1000, gal:3.785411784, qt:0.946352946, pt:0.473176473, cup:0.2365882365, "fl oz":0.0295735295625 },
+    Speed: { "m/s":1, "km/h":0.2777777777777778, mph:0.44704, kn:0.5144444444444444 },
+    Temperature: { "°C":0, "°F":0, K:0 }
+  };
+  var NAMES = {
+    m:"Meters", km:"Kilometers", cm:"Centimeters", mm:"Millimeters", mi:"Miles", yd:"Yards", ft:"Feet", in:"Inches", nmi:"Nautical miles",
+    "m²":"Square meters", "km²":"Square kilometers", "cm²":"Square centimeters", "mm²":"Square millimeters", "mi²":"Square miles", "yd²":"Square yards", "ft²":"Square feet", "in²":"Square inches", ha:"Hectares", acre:"Acres",
+    kg:"Kilograms", g:"Grams", mg:"Milligrams", t:"Tonnes (metric)", lb:"Pounds", oz:"Ounces", st:"Stones",
+    L:"Liters", mL:"Milliliters", "m³":"Cubic meters", gal:"Gallons (US)", qt:"Quarts (US)", pt:"Pints (US)", cup:"Cups", "fl oz":"Fluid ounces (US)",
+    "m/s":"Meters per second", "km/h":"Kilometers per hour", mph:"Miles per hour", kn:"Knots",
+    "°C":"Celsius", "°F":"Fahrenheit", K:"Kelvin"
+  };
+  function tempToBase(v, u) { if (u === "°C") return v; if (u === "°F") return (v - 32) * 5 / 9; return v - 273.15; }
+  function baseToTemp(c, u) { if (u === "°C") return c; if (u === "°F") return c * 9 / 5 + 32; return c + 273.15; }
+  function fmt(n) { if (!isFinite(n)) return "—"; return String(Math.round(n * 1e8) / 1e8); }
+  var cats = Object.keys(FACTORS);
+  cats.forEach(function (c) { var o = document.createElement("option"); o.value = c; o.textContent = c; catEl.appendChild(o); });
+  function fillUnits(sel, cat) {
+    sel.innerHTML = "";
+    Object.keys(FACTORS[cat]).forEach(function (u) {
+      var o = document.createElement("option");
+      o.value = u;
+      o.textContent = u + " · " + (NAMES[u] || u);
+      sel.appendChild(o);
+    });
+    if (sel.options.length > 1) sel.selectedIndex = 1;
+  }
+  function convert() {
+    var cat = catEl.value;
+    var v = parseFloat(valEl.value);
+    if (isNaN(v)) { resEl.value = ""; return; }
+    var from = fromEl.value, to = toEl.value, result;
+    if (cat === "Temperature") {
+      result = baseToTemp(tempToBase(v, from), to);
+    } else {
+      var f = FACTORS[cat];
+      result = v * f[from] / f[to];
+    }
+    resEl.value = fmt(result) + " " + to;
+  }
+  catEl.addEventListener("change", function () { fillUnits(fromEl, catEl.value); fillUnits(toEl, catEl.value); convert(); });
+  valEl.addEventListener("input", convert);
+  fromEl.addEventListener("change", convert);
+  toEl.addEventListener("change", convert);
+  if (swapEl) swapEl.addEventListener("click", function () { var t = fromEl.value; fromEl.value = toEl.value; toEl.value = t; convert(); });
+  fillUnits(fromEl, cats[0]);
+  fillUnits(toEl, cats[0]);
+  convert();
+})();
+</script>
+"""
+
     private const val BASE_CSS = """
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body {
@@ -236,6 +367,7 @@ footer {
 body { background: radial-gradient(120% 55% at 12% 0%, rgba(124,92,255,.20), transparent 62%), radial-gradient(100% 50% at 90% 0%, rgba(91,168,255,.15), transparent 62%), var(--bg); color: var(--text); }
 .grid { background-image: linear-gradient(rgba(91,168,255,.065) 1px, transparent 1px), linear-gradient(90deg, rgba(91,168,255,.065) 1px, transparent 1px); }
 """.trimIndent())
+            append(WIDGET_CSS)
             append("\n</style>\n</head>\n<body>\n<div class=\"grid\"></div>\n<main>\n")
             append("<header class=\"topbar\">\n")
             append("  <div class=\"brand\"><span class=\"brand-mark\">gloam</span><span class=\"tagline\">The quiet browser. Built for architecture.</span></div>\n")
@@ -258,6 +390,22 @@ body { background: radial-gradient(120% 55% at 12% 0%, rgba(124,92,255,.20), tra
             append("  <button class=\"action\" type=\"button\" data-action=\"sync\">Sync with Windows</button>\n")
             append("  <button class=\"action\" type=\"button\" data-action=\"settings\">Settings</button>\n")
             append("</div>\n")
+            append("<div class=\"tools\">\n")
+            append("  <div class=\"widget\">\n")
+            append("    <div class=\"widget-title\">Calculator</div>\n")
+            append("    <div class=\"calc-display\" id=\"calc-display\">0</div>\n")
+            append("    <div class=\"calc-grid\" id=\"calc-grid\"></div>\n")
+            append("  </div>\n")
+            append("  <div class=\"widget\">\n")
+            append("    <div class=\"widget-title\">Unit converter</div>\n")
+            append("    <div class=\"conv-field\"><label>Category</label><select id=\"conv-cat\"></select></div>\n")
+            append("    <div class=\"conv-field\"><label>Value</label><input id=\"conv-value\" type=\"number\" inputmode=\"decimal\" value=\"1\"></div>\n")
+            append("    <div class=\"conv-field\"><label>From</label><select id=\"conv-from\"></select></div>\n")
+            append("    <div class=\"conv-field\"><label>To</label><select id=\"conv-to\"></select></div>\n")
+            append("    <button class=\"conv-swap\" id=\"conv-swap\" type=\"button\">Swap units</button>\n")
+            append("    <div class=\"conv-field\"><label>Result</label><input id=\"conv-result\" class=\"conv-result\" readonly></div>\n")
+            append("  </div>\n")
+            append("</div>\n")
             append("<div class=\"section-head\"><h2>Bookmarks</h2><span class=\"pill\">$shieldLabel</span></div>\n")
             append("<div class=\"bookmarks\" id=\"bookmarks\"></div>\n")
             append("<footer>\n")
@@ -265,6 +413,7 @@ body { background: radial-gradient(120% 55% at 12% 0%, rgba(124,92,255,.20), tra
             append("  <span>Gloam v${esc(version)} · The quiet browser. Built for architecture.</span>\n")
             append("</footer>\n</main>\n")
             append(SCRIPT)
+            append(WIDGET_JS)
             append("</body>\n</html>\n")
         }
     }

@@ -11,12 +11,12 @@
 [![Privacy first](https://img.shields.io/badge/Privacy-first-7C5CFF?style=for-the-badge)](#-why-gloam)
 [![No ads](https://img.shields.io/badge/No_ads-No_telemetry-FF5C7A?style=for-the-badge)](#-why-gloam)
 
-### ⬇️ Get Gloam v1.3.0
+### ⬇️ Get Gloam v1.3.1
 
-[![Download Gloam v1.3.0](https://img.shields.io/badge/Gloam_v1.3.0-Download_now-7C5CFF?style=for-the-badge&logo=github&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/tag/v1.3.0)
+[![Download Gloam v1.3.1](https://img.shields.io/badge/Gloam_v1.3.1-Download_now-7C5CFF?style=for-the-badge&logo=github&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/tag/v1.3.1)
 
-[![Windows installer](https://img.shields.io/badge/Windows-GloamSetup--1.3.0.exe-5BA8FF?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.3.0/GloamSetup-1.3.0.exe)
-[![Android APK](https://img.shields.io/badge/Android-Gloam--1.3.0.apk-3DDC97?style=for-the-badge&logo=android&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.3.0/Gloam-1.3.0.apk)
+[![Windows installer](https://img.shields.io/badge/Windows-GloamSetup--1.3.1.exe-5BA8FF?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.3.1/GloamSetup-1.3.1.exe)
+[![Android APK](https://img.shields.io/badge/Android-Gloam--1.3.1.apk-3DDC97?style=for-the-badge&logo=android&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.3.1/Gloam-1.3.1.apk)
 
 **Developed by Ayush Gupta** · © 2026 Ayush Gupta
 
@@ -26,13 +26,15 @@
 
 Gloam is a privacy-first, ad-free browser for **Windows** and **Android**, focused on the architecture field. Its long-term engine direction is a full **Chromium** fork with `adblock-rust`; the current Windows v1.2 release is a native Rust/Win32 shell hosting the **Microsoft Edge WebView2** runtime (Chromium), so it is honest to call it a WebView2-based browser shell rather than a full Chromium fork.
 
-> **Status:** ✅ **v1.3.0 released** for Windows + Android · 🪟 Windows installer code-signed (self-signed) · 🤖 Android APK release-signed · 🔄 built-in updates with the source hidden · 🔐 privacy-first, local-first, no telemetry  
+> **Status:** ✅ **v1.3.1 released** for Windows + Android · 🪟 Windows installer code-signed (self-signed) · 🤖 Android APK release-signed · 🔄 built-in updates with the source hidden · 🔐 privacy-first, local-first, no telemetry  
 > 📘 Full specification: [`docs/GLOAM_SPEC.md`](docs/GLOAM_SPEC.md) · 🧭 Build status: [`docs/V1.1_ROADMAP.md`](docs/V1.1_ROADMAP.md)
 
-## ✨ What's new in v1.3.0
+## ✨ What's new in v1.3.1
 
 | | Highlight |
 |---|---|
+| 🧮 | **Home-screen widgets** — the Android start page gains a working **calculator** and a **unit converter**: length, **area (sq ft, sq m, sq yd, sq in, acres, hectares…)**, mass, volume, speed and temperature, metric ↔ imperial, plus a swap button — built right into the home screen. |
+| 🔍 | **Per-site zoom persists** — pinch-zoom on a website is remembered and automatically reapplied the next time you open that site. |
 | 🎨 | **Android UI rebuilt from scratch** — a modern Blue Hour design system end to end: bundled **Sora / Inter / JetBrains Mono** typography, a floating **bottom** toolbar card, rounded bottom-sheet panels, a custom snackbar, a fresh vector icon set and consistent elevation/shape tokens across every surface. |
 | 🗂️ | **Everything opens in its own tab** — Settings, History, Bookmarks, Sync, Import, Vault and About open as **native panels in their own tabs** on Android (and as new tabs on Windows); the page you're reading is never replaced by a menu or dialog. |
 | ⛶ | **Immersive fullscreen** — when YouTube or another streaming site goes fullscreen, Gloam hides the toolbar, tab dock and system bars for a truly immersive video surface; Back exits fullscreen first. |
@@ -40,24 +42,24 @@ Gloam is a privacy-first, ad-free browser for **Windows** and **Android**, focus
 | 📖 | **Reader mode** — one tap re-renders an article as a clean, single-column reading view; tap again to return to the page. |
 | ⬇️ | **Downloads + offline document viewer** — file downloads go to the system download manager and are listed in Gloam; PDFs open in an in-app viewer (platform `PdfRenderer`, no third-party dependency), and other document formats offer a one-tap hand-off to a suitable app. |
 | 🖨️ | **Printing** — print the current page through the system print dialog (save-as-PDF and physical printers), with full print details, just like Chrome. |
-| 🌙 | **Force dark + per-site zoom** — optionally algorithmically darken sites that lack a dark theme, and Gloam remembers a zoom level per website. |
+| 🌙 | **Force dark** — optionally algorithmically darken sites that lack a dark theme. |
 | 👆 | **Gestures & scroll smarts** — edge-swipe to go back/forward, pull-down to refresh, and the bottom toolbar auto-hides while you scroll down and returns when you scroll up. |
-| 🔄 | **Cross-platform update release** — v1.3.0 ships matching signed `GloamSetup-1.3.0.exe` and `Gloam-1.3.0.apk` assets with published SHA-256 digests, so existing v1.2.1 installs on both Windows and Android detect and auto-update to 1.3.0. |
+| 🔄 | **Cross-platform update release** — v1.3.1 ships matching signed `GloamSetup-1.3.1.exe` and `Gloam-1.3.1.apk` assets with published SHA-256 digests, so existing v1.2.x and v1.3.0 installs on both Windows and Android detect and auto-update to 1.3.1. |
 | 🛡️ | **Kept from v1.2** — card-based tab switcher, edge-to-edge screen fit, browser import, encrypted password/autofill vault, separate private windows, distinct private homes, visible **Check for updates** with the source hidden, Gloam Shield, signed releases, and local-network Android → Windows sync (bookmarks + history only). |
 
 ## 🚀 Download
 
 | Platform | Download | Notes |
 |---|---|---|
-| 🪟 **Windows 10/11** (1809+, 64-bit) | [![Windows installer](https://img.shields.io/badge/Windows-GloamSetup--1.3.0.exe-5BA8FF?style=flat-square&logo=windows&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.3.0/GloamSetup-1.3.0.exe) | Release `v1.3.0` · per-user install by default, no admin prompt, Start Menu shortcut, optional desktop shortcut and uninstaller. Requires the Microsoft Edge WebView2 Runtime (included with current Windows). Self-signed code-signing certificate (see [Signing & trust](#-signing--trust)). |
-| 🤖 **Android 10+** (minSdk 29 / target 36) | [![Android APK](https://img.shields.io/badge/Android-Gloam--1.3.0.apk-3DDC97?style=flat-square&logo=android&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.3.0/Gloam-1.3.0.apk) | Release `v1.3.0` · release-signed APK (`versionCode 5`, `versionName 1.3.0`), sideload on Android 10+. The Android App Bundle (`app-release.aab`) is produced by the same build for Play distribution. |
+| 🪟 **Windows 10/11** (1809+, 64-bit) | [![Windows installer](https://img.shields.io/badge/Windows-GloamSetup--1.3.1.exe-5BA8FF?style=flat-square&logo=windows&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.3.1/GloamSetup-1.3.1.exe) | Release `v1.3.1` · per-user install by default, no admin prompt, Start Menu shortcut, optional desktop shortcut and uninstaller. Requires the Microsoft Edge WebView2 Runtime (included with current Windows). Self-signed code-signing certificate (see [Signing & trust](#-signing--trust)). |
+| 🤖 **Android 10+** (minSdk 29 / target 36) | [![Android APK](https://img.shields.io/badge/Android-Gloam--1.3.1.apk-3DDC97?style=flat-square&logo=android&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.3.1/Gloam-1.3.1.apk) | Release `v1.3.1` · release-signed APK (`versionCode 6`, `versionName 1.3.1`), sideload on Android 10+. The Android App Bundle (`app-release.aab`) is produced by the same build for Play distribution. |
 
 ## 🪟 Windows v1.2
 
-- **Installer:** [`GloamSetup-1.3.0.exe`](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.3.0/GloamSetup-1.3.0.exe) (GitHub Release `v1.3.0`) — built locally by [`apps/windows/build-installer.ps1`](apps/windows/build-installer.ps1) into `apps/windows/installer/out/` (not committed).
+- **Installer:** [`GloamSetup-1.3.1.exe`](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.3.1/GloamSetup-1.3.1.exe) (GitHub Release `v1.3.1`) — built locally by [`apps/windows/build-installer.ps1`](apps/windows/build-installer.ps1) into `apps/windows/installer/out/` (not committed).
 - **Executable:** `target/release/Gloam.exe` — embedded icon and version metadata (Product `Gloam`, Company `Ayush Gupta`, Copyright `© 2026 Ayush Gupta`, Comments `Developed by Ayush Gupta`).
 - **Details:** [`apps/windows/README.md`](apps/windows/README.md)
-- **Scope of 1.3.0 on Windows:** the shell keeps the v1.2 experience and adds **Settings / History / Bookmarks / Recipes / About / Updates opening in a new tab** (menu, toolbar gear, `Ctrl+,` and in-page links) so the page you're on is never replaced. The headline 1.3.0 work is the rebuilt Android UI (bottom toolbar, panel tabs, reader mode, downloads + document viewer, printing, gestures). Shipping both assets in one release lets v1.2.1 installs on either platform auto-update.
+- **Scope of 1.3.1:** an Android-focused polish release on top of the v1.3.0 rebuild — home-screen **calculator** and **unit-converter** widgets, **persistent per-site zoom**, and code cleanup. Windows is version-bumped in lockstep (its new-tab internal pages shipped in v1.3.0), so both platforms stay on the same version and v1.3.0 / v1.2.x installs auto-update.
 
 ### What is in Windows v1.2
 
@@ -79,12 +81,12 @@ Gloam is a privacy-first, ad-free browser for **Windows** and **Android**, focus
   - **Updates:** automatic update check on startup (on by default) against Gloam's built-in update source; available releases and release history; downloads the Windows installer over HTTPS, verifies it against the published SHA-256 digest, installs silently and relaunches Gloam. The new-tab page shows an update card with **What's new**, **Download & install** and **Later**. The update source is never shown or linked in the app.
   - **Data:** clear browsing data (WebView2 profile + history + session), reset preferences, restore default bookmarks, clear history, reset everything.
   - **Shortcuts** and **About** pages.
-- ✍️ **Code signing:** `Gloam.exe`, `GloamSetup-1.3.0.exe` and the uninstaller are signed with the **Gloam Code Signing** certificate (see [Signing & trust](#-signing--trust)).
+- ✍️ **Code signing:** `Gloam.exe`, `GloamSetup-1.3.1.exe` and the uninstaller are signed with the **Gloam Code Signing** certificate (see [Signing & trust](#-signing--trust)).
 - 💾 **Local-first storage:** `%LOCALAPPDATA%\Gloam\settings.json`, `history.json`, `session.json` and the WebView2 profile. No telemetry.
 
 ## 🤖 Android v1.2
 
-- **APK:** [`Gloam-1.3.0.apk`](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.3.0/Gloam-1.3.0.apk) (GitHub Release `v1.3.0`, signed release build) — sideload on Android 10+ (minSdk 29 / target 36, `versionCode 3`, `versionName 1.3.0`, only third-party dependency: official `androidx.core:core:1.13.1` for `FileProvider`).
+- **APK:** [`Gloam-1.3.1.apk`](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.3.1/Gloam-1.3.1.apk) (GitHub Release `v1.3.1`, signed release build) — sideload on Android 10+ (minSdk 29 / target 36, `versionCode 6`, `versionName 1.3.1`, only third-party dependency: official `androidx.core:core:1.13.1` for `FileProvider`).
 - **Features:**
   - 📐 **Edge-to-edge, screen-fit UI:** the root applies real status-bar, display-cutout, navigation-bar and IME insets on Android 11+ (`setDecorFitsSystemWindows(false)` + `WindowInsets` listener) and requests insets again on rotation/config changes; the toolbar is a floating Blue Hour card with vector icons (back, forward, reload, menu) and a flexible weighted omnibox; tabs live in a full-screen **card switcher** (adaptive 1-4 column grid of rounded tab cards with tinted site previews, monograms, titles, hosts, active outline, private chips and per-card close) opened from a floating tab dock over the page, so the header carries no tab strip; dialogs use dp spacing, scroll containers and keyboard resize; local home pages use `viewport-fit=cover`, clamped typography, wrapping top bars/buttons, a responsive auto-fit bookmarks grid and narrow-screen media queries down to small split-screen widths.
   - 📥 **Import from browsers:** reachable from the menu, Home and Settings. The import hub lists installed browsers via Android package visibility (`<queries>` for http/https browsers) with per-browser guidance and a shared-provider check, plus an all-browsers check and the system file picker. Supported files: Netscape bookmarks HTML (Chrome/Edge/Firefox/Samsung Internet/Brave), Chrome/Firefox bookmarks JSON, Chrome/Edge/Brave password CSV, generic history/bookmark/password/contact CSV and JSON (including Firefox logins and Google Takeout-style history JSON/CSV). Bookmarks and history merge locally (deduped, capped); passwords and contact/autofill details go into the encrypted vault. Android does not allow reading other apps' private storage, and the UI says so plainly.
@@ -110,7 +112,7 @@ Gloam is a privacy-first, ad-free browser for **Windows** and **Android**, focus
 | | Windows | Android |
 |---|---|---|
 | **Where to check** | Automatically at startup; manually via **menu → Check for updates** (opens Settings → Updates and checks immediately), the **Check for updates** button in Settings → Updates, or the new-tab update card | Automatically at startup (toggle in Settings); manually via **menu → Check for updates** and the **Check for updates** button in Settings |
-| **What it checks** | Public releases for a higher semantic version than the installed `1.3.0`; drafts and prereleases ignored | Published releases for a higher semantic version than the installed `versionName` (`1.3.0`); drafts/prereleases skipped; prefers an HTTPS `Gloam-*.apk` asset |
+| **What it checks** | Public releases for a higher semantic version than the installed `1.3.1`; drafts and prereleases ignored | Published releases for a higher semantic version than the installed `versionName` (`1.3.1`); drafts/prereleases skipped; prefers an HTTPS `Gloam-*.apk` asset |
 | **Verification** | File size, `MZ` executable header, and the published `sha256:` asset digest when provided | File size, `PK` package header, and the published `sha256:` asset digest when provided |
 | **Install** | Silent Inno Setup install (`/AUTOLAUNCH=1`) and relaunch | System package installer via `FileProvider` content URI |
 | **Source visibility** | Built-in constant; repository, release and download URLs are never displayed or linked anywhere in the app | Built-in constant; repository, release and download URLs are never displayed, linked or configurable in the app |
@@ -119,7 +121,7 @@ Gloam is a privacy-first, ad-free browser for **Windows** and **Android**, focus
 
 **Android details:** `UpdateClient.kt` runs the same protocol against the built-in source: at startup (when enabled) it looks for a newer published release with a `Gloam-*.apk` asset and shows a minimal **Update available** prompt with the **What's new** notes; **Later** stores the dismissed release tag (hidden from automatic startup checks) while a **manual** check always shows the prompt again. The APK downloads over HTTPS (verifying size, `PK` header and the published SHA-256 digest) and is handed to the system installer via `FileProvider`. Errors never expose the update source.
 
-**Publishing a later release:** the public repository `learnerarchitecture-debug/gloam` carries the `v1.3.0` Release with the signed `GloamSetup-1.3.0.exe` and `Gloam-1.3.0.apk` assets. Publishing a later Release with a higher tag and matching `GloamSetup-*.exe` / `Gloam-*.apk` assets (plus their `sha256:` asset digests) is all that is needed for installed copies to detect and install it. Android updates must keep the same release signing key.
+**Publishing a later release:** the public repository `learnerarchitecture-debug/gloam` carries the `v1.3.1` Release with the signed `GloamSetup-1.3.1.exe` and `Gloam-1.3.1.apk` assets. Publishing a later Release with a higher tag and matching `GloamSetup-*.exe` / `Gloam-*.apk` assets (plus their `sha256:` asset digests) is all that is needed for installed copies to detect and install it. Android updates must keep the same release signing key.
 
 ## 📱 Android → Windows sync
 
@@ -150,7 +152,7 @@ Gloam's brand and UI use the **Blue Hour** palette (source of truth: `brand/toke
 
 ## 🔐 Signing & trust
 
-- **Windows:** `Gloam.exe`, `GloamSetup-1.3.0.exe` and the uninstaller are signed with the **Gloam Code Signing** certificate (`CN=Gloam Code Signing, O=Ayush Gupta, C=IN`, RSA 3072, SHA-256). It is a **self-signed** certificate (public `.cer` in [`apps/windows/signing/`](apps/windows/signing/README.md)), not a public CA certificate: it validates locally once trusted, but does not establish SmartScreen reputation on other PCs. A CA-issued certificate is on the roadmap.
+- **Windows:** `Gloam.exe`, `GloamSetup-1.3.1.exe` and the uninstaller are signed with the **Gloam Code Signing** certificate (`CN=Gloam Code Signing, O=Ayush Gupta, C=IN`, RSA 3072, SHA-256). It is a **self-signed** certificate (public `.cer` in [`apps/windows/signing/`](apps/windows/signing/README.md)), not a public CA certificate: it validates locally once trusted, but does not establish SmartScreen reputation on other PCs. A CA-issued certificate is on the roadmap.
 - **Android:** the APK/AAB are signed with the **Gloam Android release key** (`CN=Gloam, O=Ayush Gupta, C=IN`, RSA 3072, SHA-384, certificate SHA-256 `25:C6:B1:A8:FF:85:5F:6E:A6:4F:A7:CB:04:C7:90:D6:75:EA:14:4A:A1:EA:28:F9:20:1A:E6:B5:3E:89:88:44`). The private keystore is kept outside the repository (`%LOCALAPPDATA%\GloamSigning\gloam-release.jks`) and is never committed; `apps/android/keystore.properties` is gitignored. Keep the key safe — **every future update must use the same signing key** so Android accepts the upgrade.
 - **No secrets in the repository:** keystore passwords, PFX passwords and `keystore.properties` stay local; `.gitignore` protects them.
 - **No telemetry, no accounts, no ads.** Update checks and downloads are the only automatic network traffic outside normal browsing (and sync only runs when you enable it).
@@ -172,7 +174,7 @@ cargo test --offline
 powershell -ExecutionPolicy Bypass -File apps\windows\build-installer.ps1
 ```
 
-The Windows installer script syncs `brand/logo/exports/gloam.ico`, builds `Gloam.exe` in release mode with `-p gloam-windows --offline`, code-signs `Gloam.exe`, Setup and the uninstaller with the Gloam code-signing certificate (creating a self-signed one in `Cert:\CurrentUser\My` if none exists; `-TrustCertificate` also trusts it locally, `-CertThumbprint` selects a CA-issued certificate, `-SkipSign` builds unsigned), and compiles `apps/windows/installer/gloam.iss` with Inno Setup 6 to `apps/windows/installer/out/GloamSetup-1.3.0.exe`. See [`apps/windows/signing/README.md`](apps/windows/signing/README.md).
+The Windows installer script syncs `brand/logo/exports/gloam.ico`, builds `Gloam.exe` in release mode with `-p gloam-windows --offline`, code-signs `Gloam.exe`, Setup and the uninstaller with the Gloam code-signing certificate (creating a self-signed one in `Cert:\CurrentUser\My` if none exists; `-TrustCertificate` also trusts it locally, `-CertThumbprint` selects a CA-issued certificate, `-SkipSign` builds unsigned), and compiles `apps/windows/installer/gloam.iss` with Inno Setup 6 to `apps/windows/installer/out/GloamSetup-1.3.1.exe`. See [`apps/windows/signing/README.md`](apps/windows/signing/README.md).
 
 Android release build (requires JDK 21+ and the Android SDK; signing config from the local `apps/android/keystore.properties`):
 
@@ -223,7 +225,7 @@ gloam/
     brave-resources.json      # scriptlet/redirect resource bundle (MPL-2.0)
   apps/windows/
     shell/                    # Rust Win32 + WebView2 shell (package gloam-windows, bin Gloam.exe)
-    installer/                # Inno Setup 6 script + release notice -> GloamSetup-1.3.0.exe
+    installer/                # Inno Setup 6 script + release notice -> GloamSetup-1.3.1.exe
     signing/                  # Gloam Code Signing public certificate + trust notes
     build-installer.ps1       # one-command build + code-sign + installer
   apps/android/               # Android WebView browser shell: edge-to-edge UI, import hub, encrypted vault, separate private window, sync client, built-in APK auto-updater (release-signed)
