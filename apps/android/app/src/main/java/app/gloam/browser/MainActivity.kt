@@ -44,7 +44,6 @@ import android.widget.TextView
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayInputStream
 import java.io.File
 import kotlin.math.abs
 
@@ -149,6 +148,8 @@ open class MainActivity : Activity() {
     private val tabs = ArrayList<Tab>()
     private var activeIndex = -1
     private var nextTabId = 1
+    private val shieldFallback =
+        java.util.Collections.synchronizedMap(java.util.WeakHashMap<WebView, Boolean>())
 
     /** Builders that (re)create the native content of each panel tab. */
     private val panelBuilders = HashMap<Int, () -> View>()
@@ -159,6 +160,8 @@ open class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         prefs = Prefs.get(this)
         store = BrowserStore.get(this)
+        Shield.updateEnabled(prefs.shieldsEnabled)
+        Shield.init(this)
         setContentView(R.layout.activity_main)
 
         root = findViewById(R.id.root)
@@ -571,6 +574,7 @@ open class MainActivity : Activity() {
                 startSystemDownload(url, mimeType)
             }
         }
+        if (!Shield.attach(this, web)) shieldFallback[web] = true
         // Edge swipes navigate back/forward; a downward drag at the top of the
         // page pull-to-refreshes. The listener returns false so normal page
         // scrolling, taps and forms are untouched.
@@ -771,6 +775,7 @@ open class MainActivity : Activity() {
             web.addJavascriptInterface(HomeBridge(tab), "Gloam")
         }
         val html = HomePage.html(tab.private, engineLabel(), prefs.shieldsEnabled, versionNameValue)
+        Shield.setPageUrl(web, "")
         web.loadDataWithBaseURL(HomePage.BASE_URL, html, "text/html", "utf-8", null)
         if (activeTab()?.id == tab.id) {
             omnibox.setText("")
@@ -1392,13 +1397,17 @@ open class MainActivity : Activity() {
             view: WebView,
             request: WebResourceRequest
         ): WebResourceResponse? {
-            if (!prefs.shieldsEnabled) return null
             val url = request.url?.toString() ?: return null
-            if (Shield.shouldBlock(url)) {
-                return WebResourceResponse(
-                    "text/plain", "utf-8", 200, "OK",
-                    mapOf(), ByteArrayInputStream(ByteArray(0))
-                )
+            if (url.startsWith(HomePage.BASE_URL)) {
+                if (url.startsWith(HomePage.BASE_URL + "fonts/")) return fontResponse(url)
+                return null
+            }
+            if (!prefs.shieldsEnabled) return null
+            val mainFrame = request.isForMainFrame
+            val page = if (mainFrame) "" else Shield.pageUrl(view)
+            val headers = runCatching { request.requestHeaders }.getOrNull()
+            if (Shield.shouldBlock(url, page, mainFrame, headers)) {
+                return Shield.blockedResponse(url, mainFrame)
             }
             return null
         }
@@ -1428,6 +1437,7 @@ open class MainActivity : Activity() {
             if (isHomeUrl(u)) {
                 tab.isHome = true
                 tab.url = ""
+                Shield.setPageUrl(view, "")
                 runCatching {
                     view.removeJavascriptInterface("Gloam")
                     view.addJavascriptInterface(HomeBridge(tab), "Gloam")
@@ -1439,6 +1449,8 @@ open class MainActivity : Activity() {
                     runCatching { view.removeJavascriptInterface("Gloam") }
                 }
                 tab.url = u
+                Shield.setPageUrl(view, u)
+                injectShieldScripts(view, u)
                 progress.visibility = View.VISIBLE
             }
             if (activeTab()?.id == tab.id) {
@@ -1453,6 +1465,7 @@ open class MainActivity : Activity() {
             if (isHomeUrl(u)) {
                 tab.isHome = true
                 tab.url = ""
+                Shield.setPageUrl(view, "")
                 tab.title = if (tab.private) privateLabel() else getString(R.string.new_tab)
             } else {
                 if (tab.isHome) {
@@ -1460,6 +1473,8 @@ open class MainActivity : Activity() {
                     runCatching { view.removeJavascriptInterface("Gloam") }
                 }
                 tab.url = u
+                Shield.setPageUrl(view, u)
+                injectShieldScripts(view, u)
                 tab.title = view.title.orEmpty()
                 if (!tab.private && u.startsWith("http", ignoreCase = true)) {
                     store.recordVisit(u, tab.title)
@@ -1476,6 +1491,38 @@ open class MainActivity : Activity() {
                 injectAutofill(tab, u)
             }
         }
+    }
+
+    /** Fallback Shield injection for WebViews without document-start support. */
+    private fun injectShieldScripts(view: WebView, url: String) {
+        if (!prefs.shieldsEnabled) return
+        if (shieldFallback[view] != true) return
+        val host = runCatching { Uri.parse(url).host }.getOrNull().orEmpty().lowercase()
+        if (host.isBlank() || host == "gloam.local") return
+        val agent = Shield.agentScript(this)
+        if (agent.isNotEmpty()) runCatching { view.evaluateJavascript(agent, null) }
+        if (host == "youtube.com" || host.endsWith(".youtube.com") ||
+            host == "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com")
+        ) {
+            val yt = Shield.youtubeScript(this)
+            if (yt.isNotEmpty()) runCatching { view.evaluateJavascript(yt, null) }
+        }
+    }
+
+    /** Serve bundled Blue Hour fonts to the local new-tab document. */
+    private fun fontResponse(url: String): WebResourceResponse? {
+        val name = url.substringAfter("fonts/").substringBefore('?').substringBefore('#')
+        if (name != "sora.ttf" && name != "inter.ttf" && name != "jetbrains_mono.ttf") return null
+        return runCatching {
+            WebResourceResponse(
+                "font/ttf", null, 200, "OK",
+                mapOf(
+                    "Cache-Control" to "public, max-age=31536000, immutable",
+                    "Access-Control-Allow-Origin" to "*"
+                ),
+                assets.open("fonts/$name")
+            )
+        }.getOrNull()
     }
 
     private fun injectAutofill(tab: Tab, url: String) {
@@ -1547,6 +1594,7 @@ open class MainActivity : Activity() {
         }
         tab.url = target
         tab.title = ""
+        Shield.setPageUrl(web, target)
         applySiteZoom(web, target)
         web.loadUrl(target)
         if (activeTab()?.id == tab.id) {
@@ -2384,7 +2432,10 @@ open class MainActivity : Activity() {
                 GloamUi.switchRow(
                     this, getString(R.string.settings_shields),
                     getString(R.string.settings_shields_desc), prefs.shieldsEnabled, priv
-                ) { prefs.shieldsEnabled = it }
+                ) {
+                    prefs.shieldsEnabled = it
+                    Shield.updateEnabled(it)
+                }
             )
             body.addView(
                 GloamUi.switchRow(

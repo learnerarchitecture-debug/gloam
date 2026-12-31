@@ -109,24 +109,148 @@ object HomePage {
 """
 
     private const val WIDGET_CSS = """
-.tools { display: grid; gap: 12px; grid-template-columns: 1fr; min-width: 0; }
+.tools-head { margin-top: 6px; }
+.tools-head .head-stack { display: flex; flex-direction: column; gap: 3px; }
+.tools-head h2 { font-family: var(--display); font-size: 18px; font-weight: 700; letter-spacing: -.025em; color: var(--text); text-transform: none; }
+.tools { display: grid; gap: 14px; grid-template-columns: 1fr; min-width: 0; }
 @media (min-width: 620px) { .tools { grid-template-columns: 1fr 1fr; align-items: start; } }
-.widget { border: 1px solid var(--line); background: var(--surface); border-radius: 16px; padding: 14px; min-width: 0; }
-.widget-title { margin: 0 0 11px; font-size: 10.5px; letter-spacing: .13em; text-transform: uppercase; color: var(--dim); font-weight: 800; }
-.calc-display { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 13px; text-align: right; font-size: 22px; line-height: 1.2; min-height: 30px; color: var(--text); overflow-x: auto; white-space: nowrap; font-family: ui-monospace, Menlo, Consolas, monospace; }
-.calc-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; margin-top: 10px; }
-.calc-grid button { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 11px; min-height: 44px; font-size: 16px; font-weight: 600; padding: 0; }
-.calc-grid button:active { border-color: var(--accent); }
-.calc-grid button.op { color: var(--accent); }
-.calc-grid button.util { color: var(--muted); }
-.calc-grid button.eq { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 800; }
+.widget {
+  position: relative; isolation: isolate; overflow: hidden; min-width: 0;
+  border: 1px solid var(--line); border-radius: 20px;
+  background: linear-gradient(180deg, var(--elevated) 0%, var(--surface) 100%);
+  padding: 16px; box-shadow: 0 18px 44px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.035);
+}
+.widget::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: radial-gradient(120% 70% at 100% 0%, rgba(91,168,255,.14), transparent 58%),
+              radial-gradient(80% 60% at 0% 100%, rgba(124,92,255,.10), transparent 60%);
+}
+.widget.conv::before {
+  background: radial-gradient(120% 70% at 0% 0%, rgba(124,92,255,.16), transparent 58%),
+              radial-gradient(80% 60% at 100% 100%, rgba(91,168,255,.08), transparent 60%);
+}
+.widget-head { display: flex; align-items: center; gap: 11px; margin-bottom: 13px; }
+.widget-icon {
+  width: 36px; height: 36px; flex: 0 0 36px; display: grid; place-items: center;
+  border-radius: 12px; color: var(--accent);
+  background: linear-gradient(145deg, rgba(91,168,255,.22), rgba(124,92,255,.14));
+  border: 1px solid rgba(91,168,255,.34); box-shadow: inset 0 1px 0 rgba(255,255,255,.08);
+}
+.widget-icon svg { width: 18px; height: 18px; display: block; }
+.conv .widget-icon {
+  color: var(--accent2);
+  background: linear-gradient(145deg, rgba(124,92,255,.24), rgba(91,168,255,.12));
+  border-color: rgba(124,92,255,.38);
+}
+.widget-titles { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.widget-kicker { font-family: var(--display); font-size: 14.5px; font-weight: 700; letter-spacing: -.01em; color: var(--text); }
+.widget-sub { font-size: 10.5px; color: var(--dim); line-height: 1.3; }
+.widget-badge {
+  flex: 0 0 auto; font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: .1em;
+  color: var(--dim); border: 1px solid var(--line); background: rgba(7,10,15,.4);
+  border-radius: 999px; padding: 4px 8px;
+}
+.screen-label { display: block; font-family: var(--mono); font-size: 9px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+.calc-screen {
+  border: 1px solid var(--line-strong); border-radius: 16px; padding: 11px 13px 13px;
+  background: linear-gradient(180deg, var(--elevated-high), var(--elevated));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.045);
+}
+.calc-display {
+  margin-top: 5px; min-height: 36px; text-align: right; color: var(--text);
+  font-family: var(--mono); font-size: clamp(24px, 7vw, 30px); font-weight: 600; line-height: 1.2;
+  letter-spacing: -.02em; overflow-x: auto; white-space: nowrap; scrollbar-width: none;
+}
+.calc-display::-webkit-scrollbar { display: none; }
+.calc-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.calc-grid button {
+  min-height: 48px; padding: 0; border-radius: 14px; border: 1px solid var(--line);
+  background: linear-gradient(180deg, var(--elevated-high), var(--elevated));
+  color: var(--text); font-family: var(--display); font-size: 17px; font-weight: 600; line-height: 1;
+  box-shadow: 0 3px 10px rgba(0,0,0,.22), inset 0 1px 0 rgba(255,255,255,.05);
+  transition: transform .08s ease, border-color .15s ease, background .15s ease, color .15s ease;
+}
+.calc-grid button:active { transform: scale(.955); border-color: var(--accent); }
+.calc-grid button.util { color: var(--warning); background: var(--surface); font-size: 15px; }
+.calc-grid button.op {
+  color: var(--accent); border-color: rgba(91,168,255,.34);
+  background: linear-gradient(180deg, rgba(91,168,255,.16), rgba(91,168,255,.06));
+}
+.calc-grid button.op:active { background: rgba(91,168,255,.24); border-color: var(--accent); }
+.calc-grid button.eq {
+  color: var(--accent-ink); border-color: transparent;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  box-shadow: 0 12px 24px rgba(91,168,255,.28);
+  font-weight: 800;
+}
 .calc-grid button.zero { grid-column: span 2; }
-.conv-field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 9px; min-width: 0; }
-.conv-field label { font-size: 9.5px; text-transform: uppercase; letter-spacing: .1em; color: var(--dim); font-weight: 700; }
-.conv-field input, .conv-field select { background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 9px 10px; font-size: 14px; width: 100%; min-width: 0; }
-.conv-result { font-family: ui-monospace, Menlo, Consolas, monospace; }
-.conv-swap { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 9px; min-height: 34px; font-size: 12px; font-weight: 700; margin-bottom: 9px; width: 100%; }
-.conv-swap:active { border-color: var(--accent); color: var(--text); }
+.conv-cats {
+  display: flex; flex-wrap: nowrap; gap: 7px; overflow-x: auto; padding: 1px 1px 4px;
+  margin-bottom: 10px; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.conv-cats::-webkit-scrollbar { display: none; }
+.cat-pill {
+  flex: 0 0 auto; border: 1px solid var(--line); background: rgba(7,10,15,.32); color: var(--muted);
+  border-radius: 999px; padding: 7px 12px; min-height: 34px;
+  font-family: var(--mono); font-size: 10.5px; font-weight: 700; letter-spacing: .02em; white-space: nowrap;
+  transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.cat-pill.active {
+  color: var(--accent-ink); border-color: transparent;
+  background: linear-gradient(135deg, var(--accent), #8BC0FF);
+  box-shadow: 0 8px 18px rgba(91,168,255,.26);
+}
+.conv-field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; min-width: 0; }
+.conv-field label { font-family: var(--mono); font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .13em; color: var(--dim); }
+.conv-field input, .conv-field select {
+  width: 100%; min-width: 0; border: 1px solid var(--line-strong); border-radius: 14px;
+  background: linear-gradient(180deg, var(--elevated-high), var(--elevated));
+  color: var(--text); padding: 11px 12px; font-size: 14px; font-family: var(--body); font-weight: 500;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.04);
+}
+.conv-value-field input { font-family: var(--mono); font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
+.conv-field input:focus, .conv-field select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(91,168,255,.16); }
+.select-wrap { position: relative; }
+.select-wrap select { appearance: none; -webkit-appearance: none; padding-right: 28px; }
+.select-wrap::after {
+  content: ""; position: absolute; right: 12px; top: 50%; width: 6px; height: 6px; pointer-events: none;
+  border-right: 1.6px solid var(--dim); border-bottom: 1.6px solid var(--dim);
+  transform: translateY(-70%) rotate(45deg);
+}
+.conv-grid { display: grid; grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr); align-items: end; gap: 8px; }
+.conv-grid .conv-field { margin-bottom: 10px; }
+.conv-swap {
+  width: 40px; height: 40px; margin-bottom: 10px; padding: 0; display: grid; place-items: center;
+  border-radius: 14px; border: 1px solid rgba(124,92,255,.38); color: var(--accent2);
+  background: linear-gradient(180deg, rgba(124,92,255,.20), rgba(124,92,255,.08));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.06);
+}
+.conv-swap svg { width: 17px; height: 17px; display: block; }
+.conv-swap:active { transform: scale(.94); border-color: var(--accent2); }
+.conv-result-card {
+  border: 1px solid rgba(91,168,255,.32); border-radius: 16px; padding: 11px 13px 12px;
+  background: linear-gradient(150deg, rgba(91,168,255,.14), rgba(124,92,255,.10) 55%, rgba(15,22,32,.2)), var(--elevated);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.05);
+}
+.conv-result-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.conv-result-unit {
+  font-family: var(--mono); font-size: 10px; font-weight: 700; color: var(--accent);
+  border: 1px solid rgba(91,168,255,.34); background: rgba(91,168,255,.12);
+  border-radius: 999px; padding: 3px 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.conv-result {
+  width: 100%; margin-top: 6px; border: 0; outline: 0; background: transparent; padding: 0;
+  color: var(--text); font-family: var(--mono); font-size: clamp(20px, 5.6vw, 24px); font-weight: 700;
+  letter-spacing: -.02em; line-height: 1.25;
+}
+.conv-formula { margin-top: 5px; color: var(--dim); font-family: var(--mono); font-size: 10px; line-height: 1.4; min-height: 14px; }
+@media (max-width: 360px) {
+  .widget { padding: 13px; border-radius: 18px; }
+  .calc-grid { gap: 6px; }
+  .calc-grid button { min-height: 44px; font-size: 15.5px; }
+  .conv-grid { grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr); gap: 6px; }
+  .conv-swap { width: 34px; height: 38px; }
+}
 """
 
     private const val WIDGET_JS = """
@@ -138,31 +262,33 @@ object HomePage {
   if (display && grid) {
     var expr = "";
     var layout = [
-      ["C","util"],["⌫","util"],["%","op"],["÷","op"],
-      ["7",""],["8",""],["9",""],["×","op"],
-      ["4",""],["5",""],["6",""],["−","op"],
-      ["1",""],["2",""],["3",""],["+","op"],
-      ["0","zero"],[".",""],["=","eq"]
+      ["C","util","C"],["\u232B","util","back"],["%","op","%"],["\u00F7","op","\u00F7"],
+      ["7","","7"],["8","","8"],["9","","9"],["\u00D7","op","\u00D7"],
+      ["4","","4"],["5","","5"],["6","","6"],["\u2212","op","-"],
+      ["1","","1"],["2","","2"],["3","","3"],["+","op","+"],
+      ["0","zero","0"],[".","","."],["=","eq","="]
     ];
     layout.forEach(function (item) {
       var b = document.createElement("button");
       b.type = "button";
       b.textContent = item[0];
       if (item[1]) b.className = item[1];
-      b.addEventListener("click", function () { press(item[0]); });
+      b.addEventListener("click", function () { press(item[2]); });
       grid.appendChild(b);
     });
     function press(k) {
       if (k === "C") expr = "";
-      else if (k === "⌫") expr = expr.slice(0, -1);
+      else if (k === "back") expr = expr.slice(0, -1);
       else if (k === "=") { var r = evaluate(expr); if (r !== null) expr = fmt(r); }
       else expr += k;
       render();
     }
-    function render() { display.textContent = expr === "" ? "0" : expr; }
+    function render() {
+      display.textContent = expr === "" ? "0" : expr.replace(/-/g, "\u2212");
+    }
     function evaluate(e) {
       if (!e) return null;
-      var js = e.replace(/×/g, "*").replace(/÷/g, "/").replace(/−/g, "-");
+      var js = e.replace(/\u00D7/g, "*").replace(/\u00F7/g, "/").replace(/\u2212/g, "-");
       if (!/^[0-9+\-*/%.() ]+$/.test(js)) return null;
       try {
         var v = Function("return (" + js + ")")();
@@ -172,52 +298,110 @@ object HomePage {
     }
     function fmt(n) { return String(Math.round(n * 1e10) / 1e10); }
     render();
+    document.addEventListener("keydown", function (ev) {
+      var tag = (ev.target && ev.target.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "select" || tag === "textarea") return;
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      var k = ev.key;
+      var action = null;
+      if (/^[0-9]$/.test(k) || k === "." || k === "+" || k === "-" || k === "%" || k === "(" || k === ")") action = k;
+      else if (k === "*" || k === "x" || k === "X") action = "\u00D7";
+      else if (k === "/") action = "\u00F7";
+      else if (k === "Enter" || k === "=") action = "=";
+      else if (k === "Backspace") action = "back";
+      else if (k === "Escape" || k === "Delete") action = "C";
+      if (action !== null) { ev.preventDefault(); press(action); }
+    });
   }
 })();
 (function () {
   "use strict";
   var catEl = document.getElementById("conv-cat");
+  var catsEl = document.getElementById("conv-cats");
   var valEl = document.getElementById("conv-value");
   var fromEl = document.getElementById("conv-from");
   var toEl = document.getElementById("conv-to");
   var resEl = document.getElementById("conv-result");
+  var unitEl = document.getElementById("conv-result-unit");
+  var formulaEl = document.getElementById("conv-formula");
   var swapEl = document.getElementById("conv-swap");
-  if (!catEl || !valEl || !fromEl || !toEl || !resEl) return;
+  if (!catEl || !catsEl || !valEl || !fromEl || !toEl || !resEl) return;
   var FACTORS = {
-    Length: { m:1, km:1000, cm:0.01, mm:0.001, mi:1609.344, yd:0.9144, ft:0.3048, in:0.0254, nmi:1852 },
-    Area: { "m²":1, "km²":1000000, "cm²":0.0001, "mm²":0.000001, "mi²":2589988.110336, "yd²":0.83612736, "ft²":0.09290304, "in²":0.00064516, ha:10000, acre:4046.8564224 },
+    Length: { m:1, km:1000, cm:0.01, mm:0.001, mi:1609.344, yd:0.9144, ft:0.3048, "in":0.0254, nmi:1852 },
+    Area: { "m\u00B2":1, "km\u00B2":1000000, "cm\u00B2":0.0001, "mm\u00B2":0.000001, "mi\u00B2":2589988.110336, "yd\u00B2":0.83612736, "ft\u00B2":0.09290304, "in\u00B2":0.00064516, ha:10000, acre:4046.8564224 },
     Mass: { kg:1, g:0.001, mg:0.000001, t:1000, lb:0.45359237, oz:0.028349523125, st:6.35029318 },
-    Volume: { L:1, mL:0.001, "m³":1000, gal:3.785411784, qt:0.946352946, pt:0.473176473, cup:0.2365882365, "fl oz":0.0295735295625 },
+    Volume: { L:1, mL:0.001, "m\u00B3":1000, gal:3.785411784, qt:0.946352946, pt:0.473176473, cup:0.2365882365, "fl oz":0.0295735295625 },
     Speed: { "m/s":1, "km/h":0.2777777777777778, mph:0.44704, kn:0.5144444444444444 },
-    Temperature: { "°C":0, "°F":0, K:0 }
+    Temperature: { "\u00B0C":0, "\u00B0F":0, K:0 }
   };
   var NAMES = {
-    m:"Meters", km:"Kilometers", cm:"Centimeters", mm:"Millimeters", mi:"Miles", yd:"Yards", ft:"Feet", in:"Inches", nmi:"Nautical miles",
-    "m²":"Square meters", "km²":"Square kilometers", "cm²":"Square centimeters", "mm²":"Square millimeters", "mi²":"Square miles", "yd²":"Square yards", "ft²":"Square feet", "in²":"Square inches", ha:"Hectares", acre:"Acres",
+    m:"Meters", km:"Kilometers", cm:"Centimeters", mm:"Millimeters", mi:"Miles", yd:"Yards", ft:"Feet", "in":"Inches", nmi:"Nautical miles",
+    "m\u00B2":"Square meters", "km\u00B2":"Square kilometers", "cm\u00B2":"Square centimeters", "mm\u00B2":"Square millimeters",
+    "mi\u00B2":"Square miles", "yd\u00B2":"Square yards", "ft\u00B2":"Square feet", "in\u00B2":"Square inches", ha:"Hectares", acre:"Acres",
     kg:"Kilograms", g:"Grams", mg:"Milligrams", t:"Tonnes (metric)", lb:"Pounds", oz:"Ounces", st:"Stones",
-    L:"Liters", mL:"Milliliters", "m³":"Cubic meters", gal:"Gallons (US)", qt:"Quarts (US)", pt:"Pints (US)", cup:"Cups", "fl oz":"Fluid ounces (US)",
+    L:"Liters", mL:"Milliliters", "m\u00B3":"Cubic meters", gal:"Gallons (US)", qt:"Quarts (US)", pt:"Pints (US)", cup:"Cups", "fl oz":"Fluid ounces (US)",
     "m/s":"Meters per second", "km/h":"Kilometers per hour", mph:"Miles per hour", kn:"Knots",
-    "°C":"Celsius", "°F":"Fahrenheit", K:"Kelvin"
+    "\u00B0C":"Celsius", "\u00B0F":"Fahrenheit", K:"Kelvin"
   };
-  function tempToBase(v, u) { if (u === "°C") return v; if (u === "°F") return (v - 32) * 5 / 9; return v - 273.15; }
-  function baseToTemp(c, u) { if (u === "°C") return c; if (u === "°F") return c * 9 / 5 + 32; return c + 273.15; }
-  function fmt(n) { if (!isFinite(n)) return "—"; return String(Math.round(n * 1e8) / 1e8); }
+  var DEFAULTS = {
+    Length: ["m", "ft"],
+    Area: ["m\u00B2", "ft\u00B2"],
+    Mass: ["kg", "lb"],
+    Volume: ["L", "gal"],
+    Speed: ["km/h", "mph"],
+    Temperature: ["\u00B0C", "\u00B0F"]
+  };
+  function tempToBase(v, u) { if (u === "\u00B0C") return v; if (u === "\u00B0F") return (v - 32) * 5 / 9; return v - 273.15; }
+  function baseToTemp(c, u) { if (u === "\u00B0C") return c; if (u === "\u00B0F") return c * 9 / 5 + 32; return c + 273.15; }
+  function fmt(n) { if (!isFinite(n)) return "-"; return String(Math.round(n * 1e8) / 1e8); }
   var cats = Object.keys(FACTORS);
-  cats.forEach(function (c) { var o = document.createElement("option"); o.value = c; o.textContent = c; catEl.appendChild(o); });
-  function fillUnits(sel, cat) {
+  cats.forEach(function (c) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "cat-pill";
+    b.textContent = c;
+    b.setAttribute("data-cat", c);
+    b.setAttribute("role", "tab");
+    b.addEventListener("click", function () { selectCategory(c); });
+    catsEl.appendChild(b);
+  });
+  function markActive(cat) {
+    var nodes = catsEl.querySelectorAll(".cat-pill");
+    for (var i = 0; i < nodes.length; i++) {
+      var on = nodes[i].getAttribute("data-cat") === cat;
+      nodes[i].className = on ? "cat-pill active" : "cat-pill";
+      nodes[i].setAttribute("aria-selected", on ? "true" : "false");
+    }
+  }
+  function fillUnits(sel, cat, wanted) {
     sel.innerHTML = "";
     Object.keys(FACTORS[cat]).forEach(function (u) {
       var o = document.createElement("option");
       o.value = u;
-      o.textContent = u + " · " + (NAMES[u] || u);
+      o.textContent = u + " \u00B7 " + (NAMES[u] || u);
       sel.appendChild(o);
     });
-    if (sel.options.length > 1) sel.selectedIndex = 1;
+    if (wanted && FACTORS[cat][wanted] !== undefined) sel.value = wanted;
+    else if (sel.options.length > 1) sel.selectedIndex = 1;
+  }
+  function selectCategory(cat) {
+    if (!FACTORS[cat]) return;
+    catEl.value = cat;
+    var defs = DEFAULTS[cat] || [];
+    fillUnits(fromEl, cat, defs[0]);
+    fillUnits(toEl, cat, defs[1]);
+    markActive(cat);
+    convert();
   }
   function convert() {
     var cat = catEl.value;
     var v = parseFloat(valEl.value);
-    if (isNaN(v)) { resEl.value = ""; return; }
+    if (isNaN(v)) {
+      resEl.value = "\u2014";
+      if (unitEl) unitEl.textContent = "";
+      if (formulaEl) formulaEl.textContent = "Enter a value to convert.";
+      return;
+    }
     var from = fromEl.value, to = toEl.value, result;
     if (cat === "Temperature") {
       result = baseToTemp(tempToBase(v, from), to);
@@ -225,28 +409,37 @@ object HomePage {
       var f = FACTORS[cat];
       result = v * f[from] / f[to];
     }
-    resEl.value = fmt(result) + " " + to;
+    var text = fmt(result);
+    resEl.value = text;
+    if (unitEl) unitEl.textContent = to;
+    if (formulaEl) formulaEl.textContent = fmt(v) + " " + from + " = " + text + " " + to;
   }
-  catEl.addEventListener("change", function () { fillUnits(fromEl, catEl.value); fillUnits(toEl, catEl.value); convert(); });
+  catEl.addEventListener("change", function () { selectCategory(catEl.value); });
   valEl.addEventListener("input", convert);
   fromEl.addEventListener("change", convert);
   toEl.addEventListener("change", convert);
-  if (swapEl) swapEl.addEventListener("click", function () { var t = fromEl.value; fromEl.value = toEl.value; toEl.value = t; convert(); });
-  fillUnits(fromEl, cats[0]);
-  fillUnits(toEl, cats[0]);
-  convert();
+  if (swapEl) swapEl.addEventListener("click", function () {
+    var t = fromEl.value;
+    fromEl.value = toEl.value;
+    toEl.value = t;
+    convert();
+  });
+  selectCategory(catEl.value || "Length");
 })();
 </script>
 """
 
     private const val BASE_CSS = """
+@font-face { font-family: "Sora"; src: url("https://gloam.local/fonts/sora.ttf") format("truetype"); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("https://gloam.local/fonts/inter.ttf") format("truetype"); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("https://gloam.local/fonts/jetbrains_mono.ttf") format("truetype"); font-weight: 100 900; font-style: normal; font-display: swap; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body {
   margin: 0; padding: 0; width: 100%; max-width: 100%; min-height: 100%;
   overflow-x: hidden; -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
 }
 body {
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--body, "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
   -webkit-font-smoothing: antialiased;
   overflow-wrap: anywhere; word-break: break-word;
 }
@@ -270,6 +463,7 @@ main {
 }
 .brand { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 150px; }
 .brand-mark {
+  font-family: var(--display, "Sora", system-ui, sans-serif);
   font-size: clamp(26px, 8vw, 30px); line-height: 1; font-weight: 800; letter-spacing: -.05em;
   background: linear-gradient(120deg, var(--accent), var(--accent2));
   -webkit-background-clip: text; background-clip: text; color: transparent;
@@ -280,16 +474,19 @@ main {
   border: 1px solid var(--line); background: var(--surface);
   background: color-mix(in srgb, var(--surface) 82%, transparent);
   color: var(--dim); padding: 6px 11px; border-radius: 999px;
-  font-size: 11px; font-weight: 700; white-space: nowrap; flex: 0 1 auto;
+  font-family: var(--mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: 10.5px; font-weight: 700; white-space: nowrap; flex: 0 1 auto;
   overflow: hidden; text-overflow: ellipsis;
 }
 .pill svg { width: 12px; height: 12px; flex: 0 0 auto; }
 .eyebrow {
   color: var(--accent); font-size: 10.5px; font-weight: 800;
+  font-family: var(--mono, ui-monospace, Menlo, Consolas, monospace);
   letter-spacing: .12em; text-transform: uppercase; line-height: 1.4;
 }
 h1 {
-  margin: 5px 0 0; font-size: clamp(25px, 8.5vw, 32px); line-height: 1.08;
+  margin: 5px 0 0; font-family: var(--display, "Sora", system-ui, sans-serif);
+  font-size: clamp(25px, 8.5vw, 32px); line-height: 1.08;
   letter-spacing: -.04em; color: var(--text);
 }
 .sub { margin: 7px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.55; max-width: 52ch; }
@@ -313,7 +510,7 @@ h1 {
 .bang {
   max-width: 100%; border: 1px solid var(--line); background: transparent; color: var(--muted);
   border-radius: 999px; padding: 8px 11px; font-size: 11.5px; line-height: 1.25;
-  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-family: var(--mono, ui-monospace, Menlo, Consolas, monospace);
 }
 .bang:active { border-color: var(--accent); color: var(--text); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
@@ -326,7 +523,7 @@ h1 {
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
   gap: 6px 10px; margin-top: 3px;
 }
-.section-head h2 { margin: 0; font-size: 11px; letter-spacing: .13em; text-transform: uppercase; color: var(--dim); }
+.section-head h2 { margin: 0; font-family: var(--mono, ui-monospace, Menlo, Consolas, monospace); font-size: 11px; letter-spacing: .13em; text-transform: uppercase; color: var(--dim); }
 .bookmarks { display: grid; grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); gap: 9px; min-width: 0; }
 .bookmark {
   text-align: left; width: 100%; border: 1px solid var(--line); background: var(--surface);
@@ -361,7 +558,7 @@ footer {
             append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n")
             append("<meta name=\"color-scheme\" content=\"dark\">\n")
             append("<title>New tab · Gloam</title>\n<style>\n")
-            append(":root { color-scheme: dark; --bg:#070A0F; --surface:#0F1620; --panel:#151F2C; --line:#243041; --text:#E8EDF3; --muted:#A9B6C5; --dim:#7D8A99; --accent:#5BA8FF; --accent-ink:#06111E; --accent2:#7C5CFF; --private:#9CA3FF; }\n")
+            append(":root { color-scheme: dark; --bg:#070A0F; --surface:#0F1620; --panel:#151F2C; --elevated:#151F2C; --elevated-high:#1B2838; --line:#243041; --line-strong:#33465E; --text:#E8EDF3; --muted:#A9B6C5; --dim:#7D8A99; --accent:#5BA8FF; --accent-ink:#06111E; --accent2:#7C5CFF; --private:#9CA3FF; --signal:#3DDC97; --warning:#FFB454; --display:\"Sora\", system-ui, sans-serif; --body:\"Inter\", system-ui, sans-serif; --mono:\"JetBrains Mono\", ui-monospace, Menlo, Consolas, monospace; }\n")
             append(BASE_CSS)
             append("""
 body { background: radial-gradient(120% 55% at 12% 0%, rgba(124,92,255,.20), transparent 62%), radial-gradient(100% 50% at 90% 0%, rgba(91,168,255,.15), transparent 62%), var(--bg); color: var(--text); }
@@ -390,21 +587,33 @@ body { background: radial-gradient(120% 55% at 12% 0%, rgba(124,92,255,.20), tra
             append("  <button class=\"action\" type=\"button\" data-action=\"sync\">Sync with Windows</button>\n")
             append("  <button class=\"action\" type=\"button\" data-action=\"settings\">Settings</button>\n")
             append("</div>\n")
+            append("<div class=\"section-head tools-head\"><div class=\"head-stack\"><span class=\"eyebrow\">Tools</span><h2>Quick utility</h2></div><span class=\"pill\">On-device &middot; works offline</span></div>\n")
             append("<div class=\"tools\">\n")
-            append("  <div class=\"widget\">\n")
-            append("    <div class=\"widget-title\">Calculator</div>\n")
-            append("    <div class=\"calc-display\" id=\"calc-display\">0</div>\n")
+            append("  <section class=\"widget calc\" aria-label=\"Calculator\">\n")
+            append("    <header class=\"widget-head\">\n")
+            append("      <span class=\"widget-icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"5\" y=\"2.8\" width=\"14\" height=\"18.4\" rx=\"3\"/><path d=\"M8.5 7h7\"/><path d=\"M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01M8.5 15h.01M12 15h.01M15.5 15h.01M8.5 18.2h.01M12 18.2h.01M15.5 18.2h.01\"/></svg></span>\n")
+            append("      <div class=\"widget-titles\"><span class=\"widget-kicker\">Calculator</span><span class=\"widget-sub\">Instant arithmetic &middot; keyboard ready</span></div>\n")
+            append("      <span class=\"widget-badge\">01</span>\n")
+            append("    </header>\n")
+            append("    <div class=\"calc-screen\"><span class=\"screen-label\">Expression</span><div class=\"calc-display\" id=\"calc-display\">0</div></div>\n")
             append("    <div class=\"calc-grid\" id=\"calc-grid\"></div>\n")
-            append("  </div>\n")
-            append("  <div class=\"widget\">\n")
-            append("    <div class=\"widget-title\">Unit converter</div>\n")
-            append("    <div class=\"conv-field\"><label>Category</label><select id=\"conv-cat\"></select></div>\n")
-            append("    <div class=\"conv-field\"><label>Value</label><input id=\"conv-value\" type=\"number\" inputmode=\"decimal\" value=\"1\"></div>\n")
-            append("    <div class=\"conv-field\"><label>From</label><select id=\"conv-from\"></select></div>\n")
-            append("    <div class=\"conv-field\"><label>To</label><select id=\"conv-to\"></select></div>\n")
-            append("    <button class=\"conv-swap\" id=\"conv-swap\" type=\"button\">Swap units</button>\n")
-            append("    <div class=\"conv-field\"><label>Result</label><input id=\"conv-result\" class=\"conv-result\" readonly></div>\n")
-            append("  </div>\n")
+            append("  </section>\n")
+            append("  <section class=\"widget conv\" aria-label=\"Unit converter\">\n")
+            append("    <header class=\"widget-head\">\n")
+            append("      <span class=\"widget-icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 8h14\"/><path d=\"M14.5 4.5 18 8l-3.5 3.5\"/><path d=\"M20 16H6\"/><path d=\"M9.5 12.5 6 16l3.5 3.5\"/></svg></span>\n")
+            append("      <div class=\"widget-titles\"><span class=\"widget-kicker\">Unit converter</span><span class=\"widget-sub\">Length, area, mass, volume, speed, temperature</span></div>\n")
+            append("      <span class=\"widget-badge\">02</span>\n")
+            append("    </header>\n")
+            append("    <div class=\"conv-cats\" id=\"conv-cats\" role=\"tablist\" aria-label=\"Conversion category\"></div>\n")
+            append("    <input id=\"conv-cat\" type=\"hidden\" value=\"Length\">\n")
+            append("    <div class=\"conv-field conv-value-field\"><label for=\"conv-value\">Value</label><input id=\"conv-value\" type=\"number\" inputmode=\"decimal\" step=\"any\" value=\"1\" autocomplete=\"off\"></div>\n")
+            append("    <div class=\"conv-grid\">\n")
+            append("      <div class=\"conv-field\"><label for=\"conv-from\">From</label><div class=\"select-wrap\"><select id=\"conv-from\"></select></div></div>\n")
+            append("      <button class=\"conv-swap\" id=\"conv-swap\" type=\"button\" aria-label=\"Swap units\" title=\"Swap units\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M7 4 3.5 7.5 7 11\"/><path d=\"M3.5 7.5h13\"/><path d=\"M17 13l3.5 3.5L17 20\"/><path d=\"M20.5 16.5h-13\"/></svg></button>\n")
+            append("      <div class=\"conv-field\"><label for=\"conv-to\">To</label><div class=\"select-wrap\"><select id=\"conv-to\"></select></div></div>\n")
+            append("    </div>\n")
+            append("    <div class=\"conv-result-card\"><div class=\"conv-result-top\"><span class=\"screen-label\">Result</span><span class=\"conv-result-unit\" id=\"conv-result-unit\"></span></div><input id=\"conv-result\" class=\"conv-result\" readonly aria-label=\"Converted result\"><div class=\"conv-formula\" id=\"conv-formula\"></div></div>\n")
+            append("  </section>\n")
             append("</div>\n")
             append("<div class=\"section-head\"><h2>Bookmarks</h2><span class=\"pill\">$shieldLabel</span></div>\n")
             append("<div class=\"bookmarks\" id=\"bookmarks\"></div>\n")
@@ -425,7 +634,7 @@ body { background: radial-gradient(120% 55% at 12% 0%, rgba(124,92,255,.20), tra
             append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n")
             append("<meta name=\"color-scheme\" content=\"dark\">\n")
             append("<title>Private window · Gloam</title>\n<style>\n")
-            append(":root { color-scheme: dark; --bg:#0A0C1A; --surface:#141830; --panel:#1B2040; --line:#333B6B; --text:#EEF0FF; --muted:#B4B9E0; --dim:#8E95C4; --accent:#9CA3FF; --accent-ink:#0B1020; --accent2:#5BA8FF; --private:#9CA3FF; }\n")
+            append(":root { color-scheme: dark; --bg:#0A0C1A; --surface:#141830; --panel:#1B2040; --elevated:#1B2040; --elevated-high:#232A52; --line:#333B6B; --line-strong:#46508C; --text:#EEF0FF; --muted:#B4B9E0; --dim:#8E95C4; --accent:#9CA3FF; --accent-ink:#0B1020; --accent2:#5BA8FF; --private:#9CA3FF; --display:\"Sora\", system-ui, sans-serif; --body:\"Inter\", system-ui, sans-serif; --mono:\"JetBrains Mono\", ui-monospace, Menlo, Consolas, monospace; }\n")
             append(BASE_CSS)
             append("""
 body { background: radial-gradient(120% 58% at 16% 0%, rgba(156,163,255,.24), transparent 64%), radial-gradient(95% 48% at 88% 0%, rgba(91,168,255,.12), transparent 62%), var(--bg); color: var(--text); }

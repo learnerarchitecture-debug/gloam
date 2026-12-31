@@ -166,6 +166,8 @@
     ["shields", "Shields"],
     ["note", "Project note"],
     ["engine", "Search engine"],
+    ["calc", "Calculator"],
+    ["convert", "Unit converter"],
     ["grid", "Drafting grid"]
   ];
 
@@ -657,7 +659,7 @@
 
   // ------------------------------------------------------------------ updates
   function nextVersionHint() {
-    const c = (S.version || "1.3.1").split(".").map(function (n) { return parseInt(n, 10) || 0; });
+    const c = (S.version || "1.3.2").split(".").map(function (n) { return parseInt(n, 10) || 0; });
     return c[0] + "." + (c[1] + 1) + ".0";
   }
 

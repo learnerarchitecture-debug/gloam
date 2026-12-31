@@ -1548,6 +1548,8 @@ impl App {
             "shields" => self.settings.widgets.shields = enabled,
             "note" => self.settings.widgets.note = enabled,
             "engine" => self.settings.widgets.engine = enabled,
+            "calc" => self.settings.widgets.calc = enabled,
+            "convert" => self.settings.widgets.convert = enabled,
             "grid" => self.settings.widgets.grid = enabled,
             _ => return,
         }

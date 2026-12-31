@@ -65,6 +65,48 @@ fn start_styles() -> &'static str {
     .update-progress > span { display: block; height: 100%; width: 0; background: var(--accent, #7C5CFF); transition: width .18s ease; }
     .update-error { color: var(--accent2, #FF5C7A); font-size: 12.5px; }
     .widget[hidden] { display: none !important; }
+    .tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+    .tools[hidden] { display: none !important; }
+    @media (max-width: 760px) { .tools { grid-template-columns: 1fr; } }
+    .tool-card { min-height: 0; }
+    .tool-card .tool-hint { color: var(--muted, #7D8A99); font-size: 11.5px; }
+    .calc-display {
+      border: 1px solid var(--line, #243041); background: var(--panel, #151F2C);
+      border-radius: 12px; padding: 10px 12px; text-align: right;
+      font-family: "Cascadia Mono", "Consolas", monospace; font-size: 24px; line-height: 1.2;
+      color: var(--text, #E8EDF3); min-height: 46px; overflow-x: auto; white-space: nowrap;
+    }
+    .calc-display:focus { outline: 1px solid var(--accent, #7C5CFF); border-color: var(--accent, #7C5CFF); }
+    .calc-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+    .calc-grid button {
+      border: 1px solid var(--line, #243041); background: var(--panel, #151F2C);
+      color: var(--text, #E8EDF3); border-radius: 11px; min-height: 42px;
+      font-size: 15px; font-weight: 600; cursor: pointer; padding: 0;
+    }
+    .calc-grid button:hover { border-color: var(--accent, #7C5CFF); }
+    .calc-grid button.op { color: var(--accent, #7C5CFF); }
+    .calc-grid button.util { color: var(--muted, #7D8A99); }
+    .calc-grid button.eq {
+      background: var(--accent, #7C5CFF); border-color: var(--accent, #7C5CFF);
+      color: var(--accent-ink, #FFFFFF); font-weight: 700;
+    }
+    .calc-grid button.zero { grid-column: span 2; }
+    .conv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+    .conv-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+    .conv-field.wide { grid-column: 1 / -1; }
+    .conv-field label { font-size: 10.5px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted, #7D8A99); font-weight: 700; }
+    .conv-field input, .conv-field select {
+      width: 100%; min-width: 0; border: 1px solid var(--line, #243041); background: var(--panel, #151F2C);
+      color: var(--text, #E8EDF3); border-radius: 10px; padding: 8px 10px; font-size: 13px;
+    }
+    .conv-field input:focus, .conv-field select:focus { outline: 1px solid var(--accent, #7C5CFF); border-color: var(--accent, #7C5CFF); }
+    .conv-field .conv-result { font-family: "Cascadia Mono", "Consolas", monospace; font-size: 17px; font-weight: 700; text-align: right; }
+    .conv-swap {
+      grid-column: 1 / -1; border: 1px solid var(--line, #243041); background: transparent;
+      color: var(--muted, #7D8A99); border-radius: 10px; padding: 8px 10px; font-size: 12.5px;
+      font-weight: 600; cursor: pointer;
+    }
+    .conv-swap:hover { color: var(--text, #E8EDF3); border-color: var(--accent, #7C5CFF); }
     "##
 }
 
@@ -250,11 +292,180 @@ fn shared_script() -> &'static str {
         });
       }
 
+      function buildCalculator() {
+        const el = document.getElementById("calc-widget");
+        if (!el) return null;
+        if (!el.dataset.ready) {
+          el.dataset.ready = "1";
+          el.innerHTML =
+            '<div class="card-row"><h2>Calculator</h2><span class="tool-hint">click, then use keyboard</span></div>' +
+            '<div class="calc-display" id="calc-display" tabindex="0" aria-live="polite">0</div>' +
+            '<div class="calc-grid" id="calc-grid"></div>';
+          const display = el.querySelector("#calc-display");
+          const grid = el.querySelector("#calc-grid");
+          let expr = "";
+          function fmt(n) { return String(Math.round(n * 1e10) / 1e10); }
+          function evaluate(e) {
+            if (!e) return null;
+            const js = e.replace(/×/g, "*").replace(/÷/g, "/").replace(/−/g, "-");
+            if (!/^[0-9+\-*/%.() ]+$/.test(js)) return null;
+            try {
+              const v = Function("return (" + js + ")")();
+              if (typeof v === "number" && isFinite(v)) return v;
+            } catch (_) {}
+            return null;
+          }
+          function press(key) {
+            if (key === "C") expr = "";
+            else if (key === "⌫") expr = expr.slice(0, -1);
+            else if (key === "=") { const r = evaluate(expr); if (r !== null) expr = fmt(r); }
+            else expr += key;
+            display.textContent = expr === "" ? "0" : expr;
+          }
+          [
+            ["C", "util"], ["⌫", "util"], ["%", "op"], ["÷", "op"],
+            ["7", ""], ["8", ""], ["9", ""], ["×", "op"],
+            ["4", ""], ["5", ""], ["6", ""], ["−", "op"],
+            ["1", ""], ["2", ""], ["3", ""], ["+", "op"],
+            ["0", "zero"], [".", ""], ["=", "eq"]
+          ].forEach(function (item) {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.textContent = item[0];
+            if (item[1]) b.className = item[1];
+            b.addEventListener("click", function () { press(item[0]); });
+            grid.appendChild(b);
+          });
+          display.addEventListener("click", function () { display.focus(); });
+          el.addEventListener("keydown", function (event) {
+            const k = event.key;
+            if (/^[0-9.]$/.test(k) || k === "(" || k === ")" || k === "%") {
+              press(k);
+              event.preventDefault();
+            } else if (k === "+") { press("+"); event.preventDefault(); }
+            else if (k === "-") { press("−"); event.preventDefault(); }
+            else if (k === "*") { press("×"); event.preventDefault(); }
+            else if (k === "/") { press("÷"); event.preventDefault(); }
+            else if (k === "Enter" || k === "=") { press("="); event.preventDefault(); }
+            else if (k === "Backspace") { press("⌫"); event.preventDefault(); }
+            else if (k === "Escape" || k === "Delete") { press("C"); event.preventDefault(); }
+          });
+        }
+        return el;
+      }
+
+      function renderCalculator() {
+        const el = buildCalculator();
+        if (!el) return;
+        el.hidden = !(S.widgets && S.widgets.calc);
+      }
+
+      const CONV_FACTORS = {
+        Length: { m: 1, km: 1000, cm: 0.01, mm: 0.001, mi: 1609.344, yd: 0.9144, ft: 0.3048, "in": 0.0254, nmi: 1852 },
+        Area: { "m²": 1, "km²": 1000000, "cm²": 0.0001, "mm²": 0.000001, "mi²": 2589988.110336, "yd²": 0.83612736, "ft²": 0.09290304, "in²": 0.00064516, ha: 10000, acre: 4046.8564224 },
+        Mass: { kg: 1, g: 0.001, mg: 0.000001, t: 1000, lb: 0.45359237, oz: 0.028349523125, st: 6.35029318 },
+        Volume: { L: 1, mL: 0.001, "m³": 1000, gal: 3.785411784, qt: 0.946352946, pt: 0.473176473, cup: 0.2365882365, "fl oz": 0.0295735295625 },
+        Speed: { "m/s": 1, "km/h": 0.2777777777777778, mph: 0.44704, kn: 0.5144444444444444 },
+        Temperature: { "°C": 0, "°F": 0, K: 0 }
+      };
+      const CONV_NAMES = {
+        m: "Meters", km: "Kilometers", cm: "Centimeters", mm: "Millimeters", mi: "Miles", yd: "Yards", ft: "Feet", "in": "Inches", nmi: "Nautical miles",
+        "m²": "Square meters", "km²": "Square kilometers", "cm²": "Square centimeters", "mm²": "Square millimeters", "mi²": "Square miles", "yd²": "Square yards", "ft²": "Square feet", "in²": "Square inches", ha: "Hectares", acre: "Acres",
+        kg: "Kilograms", g: "Grams", mg: "Milligrams", t: "Tonnes (metric)", lb: "Pounds", oz: "Ounces", st: "Stones",
+        L: "Liters", mL: "Milliliters", "m³": "Cubic meters", gal: "Gallons (US)", qt: "Quarts (US)", pt: "Pints (US)", cup: "Cups", "fl oz": "Fluid ounces (US)",
+        "m/s": "Meters per second", "km/h": "Kilometers per hour", mph: "Miles per hour", kn: "Knots",
+        "°C": "Celsius", "°F": "Fahrenheit", K: "Kelvin"
+      };
+      const CONV_DEFAULTS = {
+        Length: ["m", "ft"], Area: ["m²", "ft²"], Mass: ["kg", "lb"],
+        Volume: ["L", "gal"], Speed: ["km/h", "mph"], Temperature: ["°C", "°F"]
+      };
+
+      function renderConverter() {
+        const el = document.getElementById("convert-widget");
+        if (!el) return;
+        const on = !!(S.widgets && S.widgets.convert);
+        el.hidden = !on;
+        if (!on || el.dataset.ready) return;
+        el.dataset.ready = "1";
+        el.innerHTML =
+          '<h2>Unit converter</h2>' +
+          '<div class="conv-grid">' +
+          '  <div class="conv-field"><label for="conv-cat">Category</label><select id="conv-cat"></select></div>' +
+          '  <div class="conv-field"><label for="conv-value">Value</label><input id="conv-value" type="number" inputmode="decimal" step="any" value="1"></div>' +
+          '  <div class="conv-field"><label for="conv-from">From</label><select id="conv-from"></select></div>' +
+          '  <div class="conv-field"><label for="conv-to">To</label><select id="conv-to"></select></div>' +
+          '  <button class="conv-swap" id="conv-swap" type="button">⇄ Swap units</button>' +
+          '  <div class="conv-field wide"><label for="conv-result">Result</label><input id="conv-result" class="conv-result" readonly></div>' +
+          '</div>';
+        const catEl = el.querySelector("#conv-cat");
+        const valEl = el.querySelector("#conv-value");
+        const fromEl = el.querySelector("#conv-from");
+        const toEl = el.querySelector("#conv-to");
+        const resEl = el.querySelector("#conv-result");
+        const swapEl = el.querySelector("#conv-swap");
+        function fmt(n) { return isFinite(n) ? String(Math.round(n * 1e8) / 1e8) : "—"; }
+        function fillUnits(sel, cat, selected) {
+          sel.innerHTML = "";
+          Object.keys(CONV_FACTORS[cat]).forEach(function (u) {
+            const o = document.createElement("option");
+            o.value = u;
+            o.textContent = u + " · " + (CONV_NAMES[u] || u);
+            sel.appendChild(o);
+          });
+          if (selected && Object.prototype.hasOwnProperty.call(CONV_FACTORS[cat], selected)) sel.value = selected;
+          else if (sel.options.length > 1) sel.selectedIndex = 1;
+        }
+        function setCategory(cat) {
+          const pair = CONV_DEFAULTS[cat] || [];
+          fillUnits(fromEl, cat, pair[0]);
+          fillUnits(toEl, cat, pair[1]);
+          convert();
+        }
+        function convert() {
+          const cat = catEl.value;
+          const v = parseFloat(valEl.value);
+          if (isNaN(v)) { resEl.value = ""; return; }
+          const from = fromEl.value;
+          const to = toEl.value;
+          let result;
+          if (cat === "Temperature") {
+            const c = from === "°C" ? v : from === "°F" ? (v - 32) * 5 / 9 : v - 273.15;
+            result = to === "°C" ? c : to === "°F" ? c * 9 / 5 + 32 : c + 273.15;
+          } else {
+            const f = CONV_FACTORS[cat];
+            result = v * f[from] / f[to];
+          }
+          resEl.value = fmt(result) + " " + to;
+        }
+        Object.keys(CONV_FACTORS).forEach(function (cat) {
+          const o = document.createElement("option");
+          o.value = cat;
+          o.textContent = cat;
+          catEl.appendChild(o);
+        });
+        catEl.addEventListener("change", function () { setCategory(catEl.value); });
+        valEl.addEventListener("input", convert);
+        fromEl.addEventListener("change", convert);
+        toEl.addEventListener("change", convert);
+        swapEl.addEventListener("click", function () {
+          const t = fromEl.value;
+          fromEl.value = toEl.value;
+          toEl.value = t;
+          convert();
+        });
+        setCategory(catEl.value);
+      }
+
       function renderWidgets() {
         renderClock();
         renderShields();
         renderNote();
         renderEngine();
+        renderCalculator();
+        renderConverter();
+        const tools = document.getElementById("tools-section");
+        if (tools) tools.hidden = !(S.widgets && (S.widgets.calc || S.widgets.convert));
       }
 
       function persistBookmarks() {
@@ -542,6 +753,11 @@ pub fn start_page(config: &PageConfig) -> String {
     out.push_str("  <article class=\"card widget\" id=\"shields-widget\"></article>\n");
     out.push_str("  <article class=\"card widget\" id=\"note-widget\"></article>\n");
     out.push_str("  <article class=\"card widget\" id=\"engine-widget\"></article>\n");
+    out.push_str("</section>\n");
+
+    out.push_str("<section class=\"tools\" id=\"tools-section\" aria-label=\"Tools\">\n");
+    out.push_str("  <article class=\"card widget tool-card\" id=\"calc-widget\" tabindex=\"0\" aria-label=\"Calculator\"></article>\n");
+    out.push_str("  <article class=\"card widget tool-card\" id=\"convert-widget\"></article>\n");
     out.push_str("</section>\n");
 
     out.push_str("<section class=\"settings-banner\">\n");

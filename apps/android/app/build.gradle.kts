@@ -29,8 +29,8 @@ android {
         applicationId = "app.gloam.browser"
         minSdk = 29
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.3.1"
+        versionCode = 7
+        versionName = "1.3.2"
 
         // Engine integration (Chromium fork / engine adapter) lands in a later
         // milestone; abiFilters will be added with the native core (UniFFI).
@@ -78,8 +78,12 @@ android {
 }
 
 dependencies {
-    // Only official AndroidX dependency: FileProvider hands a downloaded app
-    // package to the system installer via a content:// URI (file:// URIs are
-    // blocked on Android 7+). Everything else is platform-only.
+    // Official AndroidX dependencies only: core provides FileProvider (hands a
+    // downloaded app package to the system installer via a content:// URI;
+    // file:// URIs are blocked on Android 7+). WebKit provides document-start
+    // script injection so Shield's element hiding and YouTube ad blocking run
+    // before page scripts. Everything else is platform-only.
     implementation("androidx.core:core:1.13.1")
+    implementation("androidx.webkit:webkit:1.17.1")
+    testImplementation("junit:junit:4.13.2")
 }

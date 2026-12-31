@@ -1,12 +1,13 @@
 # Gloam for Windows — v1.2 Shell & Installer
 
-> **v1.3.1** is a cross-platform update release: the Windows shell is unchanged
-> from v1.2.0 apart from the version bump, and the release exists so installed
-> Windows and Android v1.2.0 copies can auto-update. The new feature in 1.3.1
-> is on Android: the header tab strip was replaced by a card-based tab switcher
-> and a rebuilt floating layout — see the root README. Android 1.2 also carries
-> the v1.2.0 features (responsive edge-to-edge UI, browser import, encrypted
-> autofill vault, separate private windows).
+> **v1.3.2** adds two start-page widgets to the Windows shell: a working
+> **calculator** (click, then type; keyboard-ready) and a **unit converter**
+> covering length, area (sq ft, sq m, acres, hectares and more), mass, volume,
+> speed and temperature with metric ↔ imperial defaults and a swap button. Both
+> are toggleable in **Settings → Widgets**. The release also version-bumps
+> Android in lockstep (its home-screen widgets and rebuilt UI shipped in
+> v1.3.0–v1.3.1 — see the root README) so existing installs on both platforms
+> auto-update.
 
 **Gloam — The quiet browser. Built for architecture.**  
 **Developed by Ayush Gupta** · © 2026 Ayush Gupta
@@ -25,14 +26,14 @@ Windows SmartScreen may still warn on other PCs (see
 
 | Item | Path |
 |---|---|
-| Installer (v1.3.1) | [GitHub Release asset](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.3.1/GloamSetup-1.3.1.exe) · built locally to `installer/out/GloamSetup-1.3.1.exe` |
+| Installer (v1.3.2) | [GitHub Release asset](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.3.2/GloamSetup-1.3.2.exe) · built locally to `installer/out/GloamSetup-1.3.2.exe` |
 | Shell executable | `target/release/Gloam.exe` (local build output) |
 | Inno Setup script | [`installer/gloam.iss`](installer/gloam.iss) |
 | Release notice (shown before install) | [`installer/RELEASE.txt`](installer/RELEASE.txt) |
 | Code-signing public certificate + notes | [`signing/`](signing/README.md) |
 | Build script | [`build-installer.ps1`](build-installer.ps1) |
 
-**Installing:** run `GloamSetup-1.3.1.exe`. It installs per-user by default (no
+**Installing:** run `GloamSetup-1.3.2.exe`. It installs per-user by default (no
 administrator prompt) into `%LOCALAPPDATA%\Programs\Gloam`; you can opt into an
 all-users install from the dialog. It creates a Start Menu shortcut, offers an
 unchecked desktop shortcut, and registers an uninstaller under
@@ -41,13 +42,13 @@ unchecked desktop shortcut, and registers an uninstaller under
 Silent install / uninstall:
 
 ```powershell
-.\GloamSetup-1.3.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="C:\Temp\GloamTest"
+.\GloamSetup-1.3.2.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="C:\Temp\GloamTest"
 & "C:\Temp\GloamTest\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
 **Packaged metadata:** ProductName `Gloam` · FileDescription
 `Gloam - The quiet browser. Built for architecture.` · Company `Ayush Gupta` ·
-Copyright `© 2026 Ayush Gupta` · Version `1.3.1` · Comments
+Copyright `© 2026 Ayush Gupta` · Version `1.3.2` · Comments
 `Developed by Ayush Gupta`. The installer uses the stable AppId
 `{AE9A8AD4-B263-4C69-8FBC-7749C0C1972D}` so future versions upgrade in place.
 
@@ -142,7 +143,7 @@ Copyright `© 2026 Ayush Gupta` · Version `1.3.1` · Comments
     continue in the current tab or open every search/bang result in a new tab
     of the same privacy mode. Omnibox text is selected on click/focus.
   - *Widgets:* Start page widgets (clock, shields, project note, engine,
-    drafting grid) with live toggling.
+    calculator, unit converter, drafting grid) with live toggling.
   - *History:* newest-first grouped list, text filter, reopen, open in new tab,
     delete one, clear all.
   - *Privacy:* Shields, URL tracking-parameter cleaning, history recording,
@@ -181,7 +182,7 @@ Copyright `© 2026 Ayush Gupta` · Version `1.3.1` · Comments
   check immediately — over WinHTTP:
   `GET https://api.github.com/repos/{owner}/{repo}/releases?per_page=20`.
   Drafts/prereleases are ignored, releases are ordered by semantic version and
-  compared with the installed version (`1.3.1`). When a newer release has a
+  compared with the installed version (`1.3.2`). When a newer release has a
   `GloamSetup-*.exe` asset, the new-tab page shows an update card with the
   version, date, **What’s new** release notes, **Download & install** and
   **Later** (dismisses that release tag until a newer one appears). No
@@ -195,7 +196,7 @@ Copyright `© 2026 Ayush Gupta` · Version `1.3.1` · Comments
   only**, **Install update**, **Cancel**, **Show update on new tab**, the
   automatic-check toggle and recent releases. 404/no releases, rate limits,
   network errors, a missing Windows installer asset and digest mismatches are
-  reported clearly. The `v1.3.1` Release is published at
+  reported clearly. The `v1.3.2` Release is published at
   `learnerarchitecture-debug/gloam`.
 - **Local data:** `%LOCALAPPDATA%\Gloam\settings.json`, `history.json`,
   `session.json` (normal tabs only, max 32), and the WebView2 user-data folder.
@@ -203,7 +204,7 @@ Copyright `© 2026 Ayush Gupta` · Version `1.3.1` · Comments
 
 ### Code signing
 
-`Gloam.exe`, `GloamSetup-1.3.1.exe` and the generated uninstaller are signed
+`Gloam.exe`, `GloamSetup-1.3.2.exe` and the generated uninstaller are signed
 with the Gloam Code Signing certificate (`CN=Gloam Code Signing, O=Ayush Gupta,
 C=IN`, thumbprint `142CE0B601B147BE22404E4A30DA667C424270B7`, RSA 3072,
 SHA-256). It is **self-signed**: the public certificate is committed at
@@ -242,7 +243,7 @@ The build script syncs `brand/logo/exports/gloam.ico` into
 `shell/resources/gloam.ico`, builds `Gloam.exe` in release mode (icon + version
 metadata via `shell/build.rs` + `shell/resources/gloam.rc`) unless `-SkipBuild`
 is passed, signs `Gloam.exe` with `signtool`, and compiles the Inno Setup
-script to `installer/out/GloamSetup-1.3.1.exe`, signing Setup and the
+script to `installer/out/GloamSetup-1.3.2.exe`, signing Setup and the
 uninstaller through Inno Setup's Sign Tool. It looks for `signtool.exe` in the
 Windows Kits installation (override with `SIGNTOOL_EXE` if needed).
 
@@ -256,7 +257,7 @@ self-signed certificate for the current user (`CurrentUser\Root` +
 Optional overrides:
 
 ```powershell
-.\build-installer.ps1 -Version 1.3.1 -Build 0 -SkipBuild
+.\build-installer.ps1 -Version 1.3.2 -Build 0 -SkipBuild
 .\build-installer.ps1 -TrustCertificate
 .\build-installer.ps1 -CertThumbprint <THUMBPRINT>   # CA-issued certificate
 .\build-installer.ps1 -SkipSign                      # unsigned build
@@ -271,9 +272,9 @@ apps/windows/
   build-installer.ps1          # one-command release + installer build
   README.md                    # this file
   installer/
-    gloam.iss                  # Inno Setup 6 script (v1.3.1)
+    gloam.iss                  # Inno Setup 6 script (v1.3.2)
     RELEASE.txt                # pre-install release notice
-    out/GloamSetup-1.3.1.exe   # built, signed installer
+    out/GloamSetup-1.3.2.exe   # built, signed installer
   signing/
     gloam-codesign.cer         # public self-signed code-signing certificate
     README.md                  # certificate details, trust steps, CA override
@@ -281,7 +282,7 @@ apps/windows/
     Cargo.toml                 # package gloam-windows, bin "Gloam"
     build.rs                   # compiles + links the Win32 resource
     resources/
-      gloam.rc                 # icon + VERSIONINFO (Company: Ayush Gupta), 1.3.1
+      gloam.rc                 # icon + VERSIONINFO (Company: Ayush Gupta), 1.3.2
       gloam.ico                # synced from brand/logo/exports/gloam.ico
     src/
       main.rs                  # entry point
@@ -317,11 +318,11 @@ fetch); refreshing it means replacing the files and rebuilding.
 
 1. The public repository is `learnerarchitecture-debug/gloam` (built-in default;
    the source is intentionally not shown or editable in the app).
-2. Bump the workspace version (for example to `1.3.1`), build and sign
-   `GloamSetup-1.3.1.exe` with `build-installer.ps1`, and create a GitHub
-   Release with tag `v1.3.1` (not a draft/prerelease) and attach
-   `GloamSetup-1.3.1.exe`.
-3. Installed copies on `1.2.0` detect `v1.3.1` at the next startup (or via
+2. Bump the workspace version (for example to `1.3.2`), build and sign
+   `GloamSetup-1.3.2.exe` with `build-installer.ps1`, and create a GitHub
+   Release with tag `v1.3.2` (not a draft/prerelease) and attach
+   `GloamSetup-1.3.2.exe`.
+3. Installed copies on `1.2.0` detect `v1.3.2` at the next startup (or via
    **Check for updates**), show the new-tab update card with the release notes,
    and can download, verify and install it in place. GitHub's release API
    supplies the asset `digest` (`sha256:…`) automatically for uploaded assets.

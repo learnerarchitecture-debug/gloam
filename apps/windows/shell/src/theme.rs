@@ -415,12 +415,14 @@ pub struct ThemeColors {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct WidgetPrefs {
     pub clock: bool,
     pub shields: bool,
     pub note: bool,
     pub engine: bool,
+    pub calc: bool,
+    pub convert: bool,
     pub grid: bool,
 }
 
@@ -431,6 +433,8 @@ impl Default for WidgetPrefs {
             shields: true,
             note: true,
             engine: true,
+            calc: true,
+            convert: true,
             grid: true,
         }
     }
@@ -954,6 +958,8 @@ mod tests {
         assert_eq!(settings.theme, "blueprint");
         assert_eq!(settings.engine, "brave");
         assert!(!settings.widgets.shields);
+        assert!(settings.widgets.calc);
+        assert!(settings.widgets.convert);
         assert!(settings.clean_urls);
         assert!(settings.history_enabled);
         assert!(!settings.force_dark);
