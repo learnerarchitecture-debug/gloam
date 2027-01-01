@@ -184,7 +184,7 @@ object SyncClient {
             doOutput = body != null
             useCaches = false
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "Gloam-Android/1.4.0")
+            setRequestProperty("User-Agent", "Gloam-Android/1.4.1")
             if (token != null) setRequestProperty("X-Gloam-Device-Token", token)
             if (body != null) {
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")

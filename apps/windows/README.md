@@ -1,13 +1,16 @@
 # Gloam for Windows — v1.2 Shell & Installer
 
-> **v1.4.0** adds SketchUp, Revit and AutoCAD reference bangs plus editable
-> **custom bangs** in Settings → Search (with `{q}` / `%s` query templates,
-> shown as chips on the start and private home pages and resolved in the
-> omnibox), a read-only **Phone notes** widget on the new-tab page fed by
-> Android sync protocol v2, opaque storage of the phone's opt-in encrypted
-> vault envelope, and automatic deletion of the downloaded installer after a
-> successful install. The release also version-bumps Android in lockstep (see
-> the root README) so existing installs on both platforms auto-update.
+> **v1.4.1** adds the **Downloads hub** (`gloam://downloads`, menu → Downloads,
+> `Ctrl+J`): every file being downloaded with its name, live progress (bytes,
+> percent, speed, ETA), connection count and the page it came from, with
+> pause/resume/cancel/open/reveal/remove/clear actions. Downloads use **up to
+> six parallel connections** when the server supports HTTP Range (merged
+> automatically on completion) so they use more of your Wi-Fi/internet
+> capacity; everything stays local and private-tab downloads are never
+> recorded. v1.4.0's SketchUp/Revit/AutoCAD bangs, custom bangs, Phone notes
+> widget, opaque vault-envelope sync and installer self-delete all carry over,
+> and Android is version-bumped in lockstep (see the root README) so existing
+> installs on both platforms auto-update.
 
 **Gloam — The quiet browser. Built for architecture.**  
 **Developed by Ayush Gupta** · © 2026 Ayush Gupta
@@ -26,14 +29,14 @@ Windows SmartScreen may still warn on other PCs (see
 
 | Item | Path |
 |---|---|
-| Installer (v1.4.0) | [GitHub Release asset](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.4.0/GloamSetup-1.4.0.exe) · built locally to `installer/out/GloamSetup-1.4.0.exe` |
+| Installer (v1.4.1) | [GitHub Release asset](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.4.1/GloamSetup-1.4.1.exe) · built locally to `installer/out/GloamSetup-1.4.1.exe` |
 | Shell executable | `target/release/Gloam.exe` (local build output) |
 | Inno Setup script | [`installer/gloam.iss`](installer/gloam.iss) |
 | Release notice (shown before install) | [`installer/RELEASE.txt`](installer/RELEASE.txt) |
 | Code-signing public certificate + notes | [`signing/`](signing/README.md) |
 | Build script | [`build-installer.ps1`](build-installer.ps1) |
 
-**Installing:** run `GloamSetup-1.4.0.exe`. It installs per-user by default (no
+**Installing:** run `GloamSetup-1.4.1.exe`. It installs per-user by default (no
 administrator prompt) into `%LOCALAPPDATA%\Programs\Gloam`; you can opt into an
 all-users install from the dialog. It creates a Start Menu shortcut, offers an
 unchecked desktop shortcut, and registers an uninstaller under
@@ -42,13 +45,13 @@ unchecked desktop shortcut, and registers an uninstaller under
 Silent install / uninstall:
 
 ```powershell
-.\GloamSetup-1.4.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="C:\Temp\GloamTest"
+.\GloamSetup-1.4.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="C:\Temp\GloamTest"
 & "C:\Temp\GloamTest\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
 **Packaged metadata:** ProductName `Gloam` · FileDescription
 `Gloam - The quiet browser. Built for architecture.` · Company `Ayush Gupta` ·
-Copyright `© 2026 Ayush Gupta` · Version `1.4.0` · Comments
+Copyright `© 2026 Ayush Gupta` · Version `1.4.1` · Comments
 `Developed by Ayush Gupta`. The installer uses the stable AppId
 `{AE9A8AD4-B263-4C69-8FBC-7749C0C1972D}` so future versions upgrade in place.
 
@@ -60,8 +63,9 @@ Copyright `© 2026 Ayush Gupta` · Version `1.4.0` · Comments
 - **Browser chrome:** tabs (closable, activate by click), new-tab button,
   omnibox with Enter-to-navigate/resolve, back / forward / reload / home,
   Shields badge, Private tab button, bookmark star, Settings gear, menu with
-  New tab / New private tab / Bookmarks / History / Settings (`Ctrl+,`) /
-  Toggle shields / Recipes log / **Check for updates** / About Gloam / Exit.
+  New tab / New private tab / Bookmarks / History / **Downloads (`Ctrl+J`)** /
+  Settings (`Ctrl+,`) / Toggle shields / Recipes log / **Check for updates** /
+  About Gloam / Exit.
   Opening a new tab switches to it immediately: existing tab WebViews are
   hidden and the chrome retinted before the new WebView2 controller finishes
   creating.
@@ -73,6 +77,22 @@ Copyright `© 2026 Ayush Gupta` · Version `1.4.0` · Comments
   bookmarks, widgets, notes, history or update card. Private tabs are excluded
   from history recording and session restore and are never written to
   `session.json`.
+- **Downloads hub (`gloam://downloads`, v1.4.1):** normal-tab downloads are
+  intercepted from WebView2 (`DownloadStarting`) and fetched by Gloam's own
+  WinHTTP manager (`downloads.rs`): files land in `Downloads\Gloam` with unique
+  names, and the page shows each file's name, live progress (bytes of total,
+  percent, smoothed speed, ETA), the parallel connection count and the source
+  page (title + URL) and file host. Actions: pause, resume (HTTP Range),
+  cancel, open, show in folder, remove and clear finished. Large files that the
+  server exposes with HTTP Range are split across **up to six parallel
+  connections** (`.partN` segment files, resumable per segment, merged into the
+  final file on completion); smaller files and Range-less servers use a single
+  resumable stream. Tasks persist in `downloads.json` (running items come back
+  paused), progress events flow through the same `WM_GLOAM_EVENT` inbox as
+  updates, and the page refreshes a few times per second at most. Private-tab
+  downloads keep WebView2's untouched flow and are never recorded; non-HTTP(S)
+  targets (e.g. `blob:`) are left to WebView2. Shields keep blocking ads and
+  trackers on the source page while the download runs.
 - **Full ad, tracker & scriptlet blocking (Gloam Shield):** every HTTP(S)/WS(S)
   request is checked by `gloam-filter` (real `adblock-rust 0.14.0`) against the
   bundled suite: Gloam Base plus EasyList, EasyPrivacy, uBlock Origin filters
@@ -195,7 +215,7 @@ Copyright `© 2026 Ayush Gupta` · Version `1.4.0` · Comments
   check immediately — over WinHTTP:
   `GET https://api.github.com/repos/{owner}/{repo}/releases?per_page=20`.
   Drafts/prereleases are ignored, releases are ordered by semantic version and
-  compared with the installed version (`1.4.0`). When a newer release has a
+  compared with the installed version (`1.4.1`). When a newer release has a
   `GloamSetup-*.exe` asset, the new-tab page shows an update card with the
   version, date, **What’s new** release notes, **Download & install** and
   **Later** (dismisses that release tag until a newer one appears). No
@@ -211,7 +231,7 @@ Copyright `© 2026 Ayush Gupta` · Version `1.4.0` · Comments
   only**, **Install update**, **Cancel**, **Show update on new tab**, the
   automatic-check toggle and recent releases. 404/no releases, rate limits,
   network errors, a missing Windows installer asset and digest mismatches are
-  reported clearly. The `v1.4.0` Release is published at
+  reported clearly. The `v1.4.1` Release is published at
   `learnerarchitecture-debug/gloam`.
 - **Local data:** `%LOCALAPPDATA%\Gloam\settings.json`, `history.json`,
   `session.json` (normal tabs only, max 32), and the WebView2 user-data folder.
@@ -219,7 +239,7 @@ Copyright `© 2026 Ayush Gupta` · Version `1.4.0` · Comments
 
 ### Code signing
 
-`Gloam.exe`, `GloamSetup-1.4.0.exe` and the generated uninstaller are signed
+`Gloam.exe`, `GloamSetup-1.4.1.exe` and the generated uninstaller are signed
 with the Gloam Code Signing certificate (`CN=Gloam Code Signing, O=Ayush Gupta,
 C=IN`, thumbprint `142CE0B601B147BE22404E4A30DA667C424270B7`, RSA 3072,
 SHA-256). It is **self-signed**: the public certificate is committed at
@@ -258,7 +278,7 @@ The build script syncs `brand/logo/exports/gloam.ico` into
 `shell/resources/gloam.ico`, builds `Gloam.exe` in release mode (icon + version
 metadata via `shell/build.rs` + `shell/resources/gloam.rc`) unless `-SkipBuild`
 is passed, signs `Gloam.exe` with `signtool`, and compiles the Inno Setup
-script to `installer/out/GloamSetup-1.4.0.exe`, signing Setup and the
+script to `installer/out/GloamSetup-1.4.1.exe`, signing Setup and the
 uninstaller through Inno Setup's Sign Tool. It looks for `signtool.exe` in the
 Windows Kits installation (override with `SIGNTOOL_EXE` if needed).
 
@@ -272,7 +292,7 @@ self-signed certificate for the current user (`CurrentUser\Root` +
 Optional overrides:
 
 ```powershell
-.\build-installer.ps1 -Version 1.4.0 -Build 0 -SkipBuild
+.\build-installer.ps1 -Version 1.4.1 -Build 0 -SkipBuild
 .\build-installer.ps1 -TrustCertificate
 .\build-installer.ps1 -CertThumbprint <THUMBPRINT>   # CA-issued certificate
 .\build-installer.ps1 -SkipSign                      # unsigned build
@@ -287,9 +307,9 @@ apps/windows/
   build-installer.ps1          # one-command release + installer build
   README.md                    # this file
   installer/
-    gloam.iss                  # Inno Setup 6 script (v1.4.0)
+    gloam.iss                  # Inno Setup 6 script (v1.4.1)
     RELEASE.txt                # pre-install release notice
-    out/GloamSetup-1.4.0.exe   # built, signed installer
+    out/GloamSetup-1.4.1.exe   # built, signed installer
   signing/
     gloam-codesign.cer         # public self-signed code-signing certificate
     README.md                  # certificate details, trust steps, CA override
@@ -297,7 +317,7 @@ apps/windows/
     Cargo.toml                 # package gloam-windows, bin "Gloam"
     build.rs                   # compiles + links the Win32 resource
     resources/
-      gloam.rc                 # icon + VERSIONINFO (Company: Ayush Gupta), 1.4.0
+      gloam.rc                 # icon + VERSIONINFO (Company: Ayush Gupta), 1.4.1
       gloam.ico                # synced from brand/logo/exports/gloam.ico
     src/
       main.rs                  # entry point
@@ -333,11 +353,11 @@ fetch); refreshing it means replacing the files and rebuilding.
 
 1. The public repository is `learnerarchitecture-debug/gloam` (built-in default;
    the source is intentionally not shown or editable in the app).
-2. Bump the workspace version (for example to `1.4.0`), build and sign
-   `GloamSetup-1.4.0.exe` with `build-installer.ps1`, and create a GitHub
-   Release with tag `v1.4.0` (not a draft/prerelease) and attach
-   `GloamSetup-1.4.0.exe`.
-3. Installed copies on older versions detect `v1.4.0` at the next startup (or via
+2. Bump the workspace version (for example to `1.4.1`), build and sign
+   `GloamSetup-1.4.1.exe` with `build-installer.ps1`, and create a GitHub
+   Release with tag `v1.4.1` (not a draft/prerelease) and attach
+   `GloamSetup-1.4.1.exe`.
+3. Installed copies on older versions detect `v1.4.1` at the next startup (or via
    **Check for updates**), show the new-tab update card with the release notes,
    and can download, verify and install it in place. GitHub's release API
    supplies the asset `digest` (`sha256:…`) automatically for uploaded assets.

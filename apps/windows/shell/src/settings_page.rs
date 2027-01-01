@@ -352,6 +352,7 @@ pub fn settings_page(config: &PageConfig) -> String {
     <div class="shortcut"><span>Back / forward</span><kbd>Alt</kbd><kbd>←</kbd><span class="or">/</span><kbd>→</kbd></div>
     <div class="shortcut"><span>Zoom in / out / reset</span><kbd>Ctrl</kbd><kbd>+</kbd><kbd>-</kbd><kbd>0</kbd></div>
     <div class="shortcut"><span>Open Settings</span><kbd>Ctrl</kbd><kbd>,</kbd></div>
+    <div class="shortcut"><span>Open Downloads</span><kbd>Ctrl</kbd><kbd>J</kbd></div>
     <div class="shortcut"><span>Restore address / leave omnibox</span><kbd>Esc</kbd></div>
   </div>
 </section>

@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "gloam-feed"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -271,7 +271,7 @@ dependencies = [
 
 [[package]]
 name = "gloam-filter"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "adblock",
  "base64 0.22.1",
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "gloam-recipes"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -290,14 +290,14 @@ dependencies = [
 
 [[package]]
 name = "gloam-url"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "url",
 ]
 
 [[package]]
 name = "gloam-windows"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "gloam-filter",
  "gloam-recipes",

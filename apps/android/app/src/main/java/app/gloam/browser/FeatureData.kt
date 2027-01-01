@@ -957,6 +957,50 @@ object DownloadNaming {
         val safe = sanitize(fileName)
         return if (autoSort) "Gloam/${categoryFor(mime, safe)}/$safe" else "Gloam/$safe"
     }
+
+    /**
+     * Number of parallel HTTP range connections to use for a file of [total]
+     * bytes. Small files stay on one connection; larger files fan out so a
+     * download can use more of the available Wi-Fi / mobile capacity.
+     */
+    fun connectionsFor(total: Long): Int = when {
+        total <= 0L -> 1
+        total < 512L * 1024 -> 1
+        total < 4L * 1024 * 1024 -> 2
+        total < 16L * 1024 * 1024 -> 4
+        else -> 6
+    }
+
+    /** Parse an HTTP `Content-Range: bytes start-end/total` header. */
+    fun parseContentRange(header: String?): LongArray? {
+        val match = Regex(
+            "bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)",
+            RegexOption.IGNORE_CASE
+        ).find(header.orEmpty()) ?: return null
+        val start = match.groupValues[1].toLongOrNull() ?: return null
+        val end = match.groupValues[2].toLongOrNull() ?: return null
+        val total = match.groupValues[3].toLongOrNull() ?: -1L
+        if (end < start) return null
+        return longArrayOf(start, end, total)
+    }
+
+    /**
+     * Inclusive byte range `[start, end]` for segment [index] of [count] over
+     * a file of [total] bytes, or null when the file is too small for it.
+     */
+    fun segmentRange(total: Long, index: Int, count: Int): LongArray? {
+        if (total <= 0L || count <= 0 || index < 0 || index >= count) return null
+        val base = total / count
+        val rem = total % count
+        val start = base * index + minOf(index.toLong(), rem)
+        val length = base + if (index < rem) 1L else 0L
+        if (length <= 0L) return null
+        return longArrayOf(start, start + length - 1L)
+    }
+
+    /** Seconds remaining at [speed] bytes/second, or -1 when unknown. */
+    fun etaSeconds(received: Long, total: Long, speed: Long): Long =
+        if (speed > 0L && total > received) (total - received) / speed else -1L
 }
 
 // ----------------------------------------------------------------- vault crypto

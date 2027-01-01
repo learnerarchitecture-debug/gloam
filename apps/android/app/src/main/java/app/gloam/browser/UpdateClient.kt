@@ -92,7 +92,7 @@ object UpdateClient {
             readTimeout = TimeUnit.SECONDS.toMillis(20).toInt()
             useCaches = false
             setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "Gloam-Android/1.4.0")
+            setRequestProperty("User-Agent", "Gloam-Android/1.4.1")
         }
         try {
             val status = conn.responseCode
@@ -180,7 +180,7 @@ object UpdateClient {
             connectTimeout = TimeUnit.SECONDS.toMillis(15).toInt()
             readTimeout = TimeUnit.SECONDS.toMillis(60).toInt()
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "Gloam-Android/1.4.0")
+            setRequestProperty("User-Agent", "Gloam-Android/1.4.1")
         }
         dest.parentFile?.mkdirs()
         val tmp = File(dest.parentFile, dest.name + ".part")

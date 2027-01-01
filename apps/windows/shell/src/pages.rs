@@ -8,6 +8,7 @@
 
 use serde::Serialize;
 
+use crate::downloads::DownloadView;
 use crate::history::HistoryEntry;
 use crate::recipes::{RecipeCard, RecipeLogEntry};
 use crate::sync::{SyncInfo, SyncNote};
@@ -76,6 +77,8 @@ pub struct PageConfig {
     /// Most recent history entries, newest first (settings page only).
     pub history: Vec<HistoryEntry>,
     pub history_total: usize,
+    /// Local download tasks, newest first (downloads page only).
+    pub downloads: Vec<DownloadView>,
     pub blocked_total: u64,
     pub blocked_session: u64,
     pub cleaned_total: u64,
@@ -364,6 +367,60 @@ pub fn recipes_page(data: &RecipesPageData<'_>) -> String {
     out
 }
 
+const DOWNLOADS_CSS: &str = include_str!("web/downloads.css");
+const DOWNLOADS_JS: &str = include_str!("web/downloads.js");
+
+/// `gloam://downloads`: local download manager with filename, live progress,
+/// speed, ETA, parallel connection count and the page the file came from.
+pub fn downloads_page(config: &PageConfig) -> String {
+    let mut out = String::with_capacity(24_000);
+    let c = &config.theme.colors;
+    let cfg = json_for_script(config);
+    let version = html_escape(&config.version);
+    out.push_str("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
+    out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
+    out.push_str("<title>Downloads · Gloam</title>\n<style>");
+    out.push_str(base_styles());
+    out.push_str(DOWNLOADS_CSS);
+    out.push_str("</style>\n</head>\n");
+    out.push_str(&format!(
+        "<body style=\"background:{};color:{}\">\n",
+        html_escape(&c.bg),
+        html_escape(&c.text)
+    ));
+    out.push_str("<div class=\"glow\"></div><div class=\"grid-bg\"></div>\n<main>\n");
+    out.push_str("<header class=\"topbar\">\n");
+    out.push_str("  <div class=\"brand\"><span class=\"brand-mark\">gloam</span><span class=\"tagline\">Downloads · local, multi-connection transfer</span></div>\n");
+    out.push_str("  <div class=\"top-actions\"><span class=\"pill\" title=\"Gloam for Windows\">v");
+    out.push_str(&version);
+    out.push_str("</span><button class=\"pill\" type=\"button\" data-open-page=\"start\">New tab</button><button class=\"pill\" type=\"button\" data-open-page=\"settings\">Settings</button><button class=\"pill\" type=\"button\" data-open-page=\"about\">About</button></div>\n");
+    out.push_str("</header>\n");
+
+    out.push_str("<section class=\"hero\">\n");
+    out.push_str("  <div class=\"eyebrow\">Downloads</div>\n");
+    out.push_str("  <h1>Files, progress and where they came from.</h1>\n");
+    out.push_str("  <p class=\"small\" style=\"max-width:820px;font-size:14px\">Normal-tab downloads are fetched locally with WinHTTP. When a server supports HTTP Range, large files are split across up to six parallel connections and merged when complete; otherwise Gloam uses one resumable stream. Ads and trackers stay blocked on the page you downloaded from. Private-tab downloads are never recorded or listed here, and nothing is synced or uploaded anywhere.</p>\n");
+    out.push_str("</section>\n");
+
+    out.push_str("<div class=\"dl-toolbar\">\n");
+    out.push_str("  <div class=\"dl-summary\" id=\"dl-summary\">No active downloads</div>\n");
+    out.push_str("  <div class=\"dl-tools\"><button class=\"pill\" type=\"button\" id=\"dl-open-folder\">Open Downloads folder</button><button class=\"pill\" type=\"button\" id=\"dl-clear-finished\">Clear finished</button></div>\n");
+    out.push_str("</div>\n");
+    out.push_str("<section class=\"dl-list\" id=\"dl-list\" aria-live=\"polite\"></section>\n");
+    out.push_str("<div class=\"dl-footnote\">Files are saved in <code>Downloads\\Gloam</code> unless another profile folder is configured. Pause keeps partial data so Resume can continue with Range requests. Cancel deletes the partial download. Open and Show in folder use Windows Explorer.</div>\n");
+
+    out.push_str("<footer><span>Developed by Ayush Gupta · © 2026 Ayush Gupta</span><span>Gloam v");
+    out.push_str(&version);
+    out.push_str(" · downloads are local and never leave this PC</span></footer>\n</main>\n");
+    out.push_str("<div class=\"toast\" id=\"toast\" role=\"status\" aria-live=\"polite\"></div>\n");
+    out.push_str("<script>window.GLOAM = ");
+    out.push_str(&cfg);
+    out.push_str(";</script>\n<script>\n");
+    out.push_str(DOWNLOADS_JS);
+    out.push_str("</script>\n</body>\n</html>\n");
+    out
+}
+
 pub fn about_page(config: &PageConfig) -> String {
     let mut out = String::with_capacity(16_000);
     let c = &config.theme.colors;
@@ -387,7 +444,8 @@ pub fn about_page(config: &PageConfig) -> String {
     out.push_str("<section class=\"hero\">\n  <div class=\"eyebrow\">About Gloam</div>\n  <h1>A quiet, privacy-first browser for architecture.</h1>\n");
     out.push_str("  <p class=\"small\" style=\"max-width:760px;font-size:14px\">Gloam is developed by Ayush Gupta. This early Windows desktop release runs on the Chromium WebView2 runtime and uses Brave’s open-source <strong>adblock-rust</strong> engine with the bundled Gloam Shield suite: EasyList, EasyPrivacy, uBlock Origin filters, Peter Lowe's list, Gloam Base rules and Brave's scriptlet resources. It is not yet a full Chromium fork; the fork, encrypted DNS, location shifting and architecture studio remain on the roadmap. The installer and app are signed with a self-signed Gloam code-signing certificate (not a public CA), so Windows SmartScreen may still warn on first run until the certificate is trusted or a CA-issued certificate is used.</p>\n</section>\n");
     out.push_str("<div class=\"about-grid\">\n");
-    out.push_str("  <section class=\"about-card\"><h2>What works in v1.4.0</h2><ul>");
+    out.push_str("  <section class=\"about-card\"><h2>What works in v1.4.1</h2><ul>");
+    out.push_str("<li>Downloads page (gloam://downloads or Ctrl+J): see every file being downloaded with its name, live progress, bytes, speed, ETA, connection count and the page it came from; pause, resume, cancel, open, reveal in folder, remove and clear finished. Large files download over up to six parallel connections when the server supports ranges, then merge automatically; everything stays local and private-tab downloads are never recorded.</li>");
     out.push_str("<li>Chromium-powered tabs, omnibox, history-aware back/forward, reload and home, plus its own tab strip with drag-free arrangement.</li>");
     out.push_str("<li>Ad and tracker blocking across every website with adblock-rust (EasyList, EasyPrivacy, uBlock Origin filters, Peter Lowe's list, Gloam Base), cosmetic element hiding, scriptlet injection, redirect stubs, tracking-parameter stripping, custom filter rules in Settings, and a dedicated YouTube ad blocker (ad-free request shaping, response pruning and backstops).</li>");
     out.push_str("<li>Tracking-parameter cleaning, architecture bangs such as !archdaily, !dezeen, !codes, !sketchup, !revit and !autocad, editable custom bangs in Settings, and a per-engine search-tab option.</li>");

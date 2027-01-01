@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod dark;
+pub mod downloads;
 pub mod history;
 pub mod pages;
 pub mod recipes;

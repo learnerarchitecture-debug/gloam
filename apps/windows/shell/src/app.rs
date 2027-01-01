@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use serde_json::Value;
+use std::time::Instant;
 use windows::core::{w, Interface, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -22,12 +23,14 @@ use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     ClearBrowsingDataCompletedHandler, CoreWebView2EnvironmentOptions,
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    DocumentTitleChangedEventHandler, ExecuteScriptCompletedHandler, HistoryChangedEventHandler,
+    DocumentTitleChangedEventHandler, DownloadStartingEventHandler,
+    ExecuteScriptCompletedHandler, HistoryChangedEventHandler,
     Microsoft::Web::WebView2::Win32::*, NavigationCompletedEventHandler,
     NavigationStartingEventHandler, NewWindowRequestedEventHandler, SourceChangedEventHandler,
     WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, take_pwstr,
 };
 
+use crate::downloads::{self, DownloadRuntime};
 use crate::history::{self, History};
 use crate::pages::{self, AccentInfo, EngineInfo, PageConfig, RecipesPageData, HISTORY_PAGE_LIMIT};
 use crate::recipes::RecipeRuntime;
@@ -58,6 +61,7 @@ pub const CMD_TOGGLE_SHIELDS: u32 = 3007;
 pub const CMD_EXIT: u32 = 3008;
 pub const CMD_HISTORY: u32 = 3009;
 pub const CMD_CHECK_UPDATES: u32 = 3010;
+pub const CMD_DOWNLOADS: u32 = 3011;
 
 const VK_RETURN: i32 = 0x0D;
 const VK_ESCAPE: i32 = 0x1B;
@@ -79,6 +83,7 @@ const VK_OEM_PLUS: i32 = 0xBB;
 const VK_OEM_MINUS: i32 = 0xBD;
 const VK_OEM_COMMA: i32 = 0xBC;
 const VK_0: i32 = 0x30;
+const VK_J: i32 = 0x4A;
 
 thread_local! {
     static APP: RefCell<Option<Rc<RefCell<App>>>> = const { RefCell::new(None) };
@@ -160,6 +165,12 @@ pub enum WebEvent {
         tab_id: u64,
         message: String,
     },
+    DownloadStarting {
+        tab_id: u64,
+        url: String,
+        content_disposition: String,
+        suggested_path: String,
+    },
 }
 
 thread_local! {
@@ -179,6 +190,7 @@ pub enum InternalPage {
     Settings { focus: Option<&'static str> },
     Recipes,
     About,
+    Downloads,
 }
 
 impl InternalPage {
@@ -213,6 +225,7 @@ impl InternalPage {
             "search" => Some(Self::Settings { focus: Some("search") }),
             "recipes" | "automation" => Some(Self::Recipes),
             "about" => Some(Self::About),
+            "downloads" | "download" | "dl" => Some(Self::Downloads),
             _ => None,
         }
     }
@@ -223,6 +236,7 @@ impl InternalPage {
             Self::Settings { .. } => "gloam://settings",
             Self::Recipes => "gloam://recipes",
             Self::About => "gloam://about",
+            Self::Downloads => "gloam://downloads",
         }
     }
 
@@ -232,6 +246,7 @@ impl InternalPage {
             Self::Settings { .. } => "Settings",
             Self::Recipes => "Recipes log",
             Self::About => "About Gloam",
+            Self::Downloads => "Downloads",
         }
     }
 
@@ -326,6 +341,10 @@ pub struct App {
     pub sync_error: Option<String>,
     /// GitHub release check, installer download and silent update state.
     pub update: UpdateRuntime,
+    /// Local download manager (normal tabs only; private tabs bypass it).
+    pub downloads: DownloadRuntime,
+    /// Last time the Downloads page was refreshed with live progress.
+    last_downloads_push: Instant,
 }
 
 impl App {
@@ -407,6 +426,9 @@ impl App {
             sync_server: None,
             sync_error: None,
             update: UpdateRuntime::new(),
+            downloads: DownloadRuntime::new(),
+            last_downloads_push: Instant::now()
+                - std::time::Duration::from_secs(10),
         };
         app.apply_theme();
         Ok(app)
@@ -426,6 +448,8 @@ impl App {
         // thread while WebView2 controllers and the window go away.
         self.stop_sync_server();
         self.update.cancel_download();
+        // Persist in-flight downloads as paused so the next launch resumes.
+        self.downloads.shutdown();
         let _ = self.settings.save();
         if self.settings.restore_tabs {
             self.persist_session();
@@ -907,6 +931,70 @@ impl App {
                 &mut token,
             )
             .map_err(|e| e.to_string())?;
+
+        // Downloads: intercept WebView2's built-in single-stream download on
+        // normal tabs so Gloam can fetch the file itself (parallel ranges,
+        // pause/resume, live progress, source tracking). Private tabs keep
+        // WebView2's untouched flow and are never recorded. Non-HTTP(S)
+        // targets (blob:, data:, file:) are also left to WebView2.
+        if let Ok(webview4) = webview.cast::<ICoreWebView2_4>() {
+            let handler = DownloadStartingEventHandler::create(Box::new(
+                move |_sender, args| {
+                    let Some(args) = args else {
+                        return Ok(());
+                    };
+                    let private = with_app(|app| {
+                        app.tab(tab_id).map(|tab| tab.private).unwrap_or(true)
+                    })
+                    .unwrap_or(true);
+                    if private {
+                        return Ok(());
+                    }
+                    let operation = args.DownloadOperation().ok();
+                    let mut uri_ptr = windows::core::PWSTR::null();
+                    let mut url = String::new();
+                    if let Some(op) = &operation {
+                        if unsafe { op.Uri(&mut uri_ptr) }.is_ok() {
+                            url = take_pwstr(uri_ptr);
+                        }
+                    }
+                    let lower = url.to_ascii_lowercase();
+                    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+                        return Ok(());
+                    }
+                    // Take over the download; the real work happens in
+                    // WM_GLOAM_EVENT so no Win32 calls happen inside this
+                    // WebView2 callback thread.
+                    let _ = unsafe { args.SetCancel(true) };
+                    let _ = unsafe { args.SetHandled(true) };
+                    let mut content_disposition = String::new();
+                    let mut suggested_path = String::new();
+                    if let Some(op) = &operation {
+                        let mut cd_ptr = windows::core::PWSTR::null();
+                        if unsafe { op.ContentDisposition(&mut cd_ptr) }.is_ok() {
+                            content_disposition = take_pwstr(cd_ptr);
+                        }
+                        let mut path_ptr = windows::core::PWSTR::null();
+                        if unsafe { op.ResultFilePath(&mut path_ptr) }.is_ok() {
+                            suggested_path = take_pwstr(path_ptr);
+                        }
+                    }
+                    post_event(
+                        hwnd,
+                        WebEvent::DownloadStarting {
+                            tab_id,
+                            url,
+                            content_disposition,
+                            suggested_path,
+                        },
+                    );
+                    Ok(())
+                },
+            ));
+            if let Err(err) = webview4.add_DownloadStarting(&handler, &mut token) {
+                eprintln!("Gloam could not hook WebView2 downloads: {err}");
+            }
+        }
         Ok(())
     }
 
@@ -1047,6 +1135,15 @@ impl App {
         self.new_tab(private, None);
         if let Some(tab_id) = self.active_tab().map(|tab| tab.id) {
             self.show_internal(tab_id, page);
+        }
+    }
+
+    /// Downloads always open in a normal tab: downloads only exist for normal
+    /// tabs, so a private-tab Downloads page would just be empty.
+    pub fn open_downloads(&mut self) {
+        self.new_tab(false, None);
+        if let Some(tab_id) = self.active_tab().map(|tab| tab.id) {
+            self.show_internal(tab_id, InternalPage::Downloads);
         }
     }
 
@@ -1954,6 +2051,29 @@ impl App {
         }
     }
 
+    /// Apply queued file-download worker events. Progress is throttled so the
+    /// Downloads page re-renders a few times a second at most; status changes
+    /// (paused, done, failed) always broadcast immediately.
+    fn process_download_events(&mut self) {
+        let events = downloads::take_events();
+        if events.is_empty() {
+            return;
+        }
+        let mut status_changed = false;
+        for event in events {
+            if self.downloads.apply_event(self.hwnd, event) {
+                status_changed = true;
+            }
+        }
+        if status_changed
+            || self.last_downloads_push.elapsed() >= std::time::Duration::from_millis(220)
+        {
+            self.last_downloads_push = Instant::now();
+            self.broadcast_config();
+            self.refresh_ui();
+        }
+    }
+
     fn process_update_events(&mut self) {
         let events = update::take_events();
         if events.is_empty() {
@@ -2206,6 +2326,7 @@ impl App {
                     "bookmarks" => InternalPage::Start { focus: Some("bookmarks") },
                     "recipes" => InternalPage::Recipes,
                     "about" => InternalPage::About,
+                    "downloads" => InternalPage::Downloads,
                     "settings" => InternalPage::Settings { focus: None },
                     "appearance" | "customize" | "themes" => {
                         InternalPage::Settings { focus: Some("appearance") }
@@ -2225,7 +2346,10 @@ impl App {
                 };
                 // Browser activities open in their own tab so the page the user
                 // is reading is never replaced by Settings / History / About.
-                self.open_internal_new_tab(page);
+                match page {
+                    InternalPage::Downloads => self.open_downloads(),
+                    other => self.open_internal_new_tab(other),
+                }
             }
             "set-theme" => self.change_theme(&text_value("value")),
             "set-accent" => self.change_accent(&text_value("value")),
@@ -2269,6 +2393,53 @@ impl App {
             "set-sync-enabled" => self.set_sync_enabled(flag("enabled")),
             "regenerate-sync-code" => self.regenerate_sync_code(),
             "forget-sync-devices" => self.forget_sync_devices(),
+            "download-pause" => {
+                if let Some(id) = value.get("id").and_then(Value::as_u64) {
+                    self.downloads.pause(id);
+                    self.broadcast_config();
+                    self.refresh_ui();
+                }
+            }
+            "download-resume" => {
+                if let Some(id) = value.get("id").and_then(Value::as_u64) {
+                    let _ = self.downloads.resume(id, self.hwnd);
+                    self.broadcast_config();
+                    self.refresh_ui();
+                }
+            }
+            "download-cancel" => {
+                if let Some(id) = value.get("id").and_then(Value::as_u64) {
+                    self.downloads.cancel(id);
+                    self.broadcast_config();
+                    self.refresh_ui();
+                }
+            }
+            "download-remove" => {
+                if let Some(id) = value.get("id").and_then(Value::as_u64) {
+                    self.downloads.remove(id);
+                    self.broadcast_config();
+                    self.refresh_ui();
+                }
+            }
+            "download-clear" => {
+                self.downloads.clear_finished();
+                self.broadcast_config();
+                self.refresh_ui();
+            }
+            "download-open" => {
+                if let Some(id) = value.get("id").and_then(Value::as_u64) {
+                    if let Some(path) = downloads::find_path(&self.downloads.views(), id) {
+                        let _ = downloads::open_file(&path);
+                    }
+                }
+            }
+            "download-folder" => {
+                let path = value
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .and_then(|id| downloads::find_path(&self.downloads.views(), id));
+                let _ = downloads::open_folder(path.as_deref());
+            }
             "history-open" => {
                 let url = text_value("url");
                 if history::is_trackable_url(&url) {
@@ -2395,7 +2566,13 @@ impl App {
     // Page rendering / config
     // -------------------------------------------------------------------------
 
-    pub fn page_config(&self, private: bool, focus: &str, with_history: bool) -> PageConfig {
+    pub fn page_config(
+        &self,
+        private: bool,
+        focus: &str,
+        with_history: bool,
+        with_downloads: bool,
+    ) -> PageConfig {
         let theme = self.settings.active_theme();
         let accent = self.settings.accent.clone();
         let effective = theme.effective(&accent);
@@ -2404,6 +2581,13 @@ impl App {
             (self.history.recent(HISTORY_PAGE_LIMIT).to_vec(), self.history.len())
         } else {
             (Vec::new(), 0)
+        };
+        // Private tabs never see the download list: the list itself stays
+        // empty for them even though downloads only exist for normal tabs.
+        let downloads = if with_downloads && !private {
+            self.downloads.views()
+        } else {
+            Vec::new()
         };
         PageConfig {
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -2442,6 +2626,7 @@ impl App {
             ),
             history: history_entries,
             history_total,
+            downloads,
             blocked_total: self.settings.total_blocked,
             blocked_session: self.session_blocked,
             cleaned_total: self.settings.total_cleaned,
@@ -2476,7 +2661,8 @@ impl App {
 
     fn render_page(&self, page: InternalPage, private: bool, focus: &str) -> String {
         let with_history = matches!(page, InternalPage::Settings { .. });
-        let config = self.page_config(private, focus, with_history);
+        let with_downloads = matches!(page, InternalPage::Downloads);
+        let config = self.page_config(private, focus, with_history, with_downloads);
         match page {
             InternalPage::Start { .. } => {
                 if private {
@@ -2496,20 +2682,22 @@ impl App {
                 })
             }
             InternalPage::About => pages::about_page(&config),
+            InternalPage::Downloads => pages::downloads_page(&config),
         }
     }
 
     pub fn broadcast_config(&mut self) {
         for tab in &self.tabs {
-            let with_history = match tab.internal {
-                Some(InternalPage::Start { .. }) => false,
-                Some(InternalPage::Settings { .. }) => true,
+            let (with_history, with_downloads) = match tab.internal {
+                Some(InternalPage::Start { .. }) => (false, false),
+                Some(InternalPage::Settings { .. }) => (true, false),
+                Some(InternalPage::Downloads) => (false, true),
                 _ => continue,
             };
             let Some(webview) = &tab.webview else {
                 continue;
             };
-            let config = self.page_config(tab.private, "", with_history);
+            let config = self.page_config(tab.private, "", with_history, with_downloads);
             let envelope = serde_json::json!({
                 "type": "gloam-config",
                 "config": config,
@@ -2681,6 +2869,7 @@ impl App {
             CMD_HISTORY => {
                 self.open_internal_new_tab(InternalPage::Settings { focus: Some("history") });
             }
+            CMD_DOWNLOADS => self.open_downloads(),
             CMD_RECIPES => {
                 self.open_internal_new_tab(InternalPage::Recipes);
             }
@@ -2757,6 +2946,10 @@ impl App {
             self.open_internal_new_tab(InternalPage::Settings { focus: None });
             return true;
         }
+        if ctrl && virtual_key == VK_J {
+            self.open_downloads();
+            return true;
+        }
         if virtual_key == VK_F5 {
             self.reload_active();
             return true;
@@ -2801,6 +2994,8 @@ impl App {
         self.process_sync_requests();
         // Update check/download workers also post this wake-up message.
         self.process_update_events();
+        // File download workers post the same wake-up message.
+        self.process_download_events();
         fatal
     }
 
@@ -2897,6 +3092,55 @@ impl App {
                     }
                 } else {
                     self.handle_content_message(tab_id, &message);
+                }
+                None
+            }
+            WebEvent::DownloadStarting {
+                tab_id,
+                url,
+                content_disposition,
+                suggested_path,
+            } => {
+                // The WebView2 callback already cancelled its own download;
+                // only normal tabs reach here. Record the source page while
+                // the tab is still on it, then let the local manager fetch.
+                let private = self.tab(tab_id).map(|tab| tab.private).unwrap_or(true);
+                if !private {
+                    let (page_url, page_title) = self
+                        .tab(tab_id)
+                        .map(|tab| {
+                            (
+                                tab.url.clone(),
+                                tab.title.trim().to_string(),
+                            )
+                        })
+                        .unwrap_or_default();
+                    let page_url = if page_url.starts_with("http://")
+                        || page_url.starts_with("https://")
+                    {
+                        page_url
+                    } else {
+                        String::new()
+                    };
+                    let suggested = if suggested_path.trim().is_empty() {
+                        None
+                    } else {
+                        Some(suggested_path)
+                    };
+                    let _ = self.downloads.start(
+                        self.hwnd,
+                        url,
+                        page_url,
+                        page_title,
+                        suggested,
+                        if content_disposition.trim().is_empty() {
+                            None
+                        } else {
+                            Some(content_disposition)
+                        },
+                    );
+                    self.broadcast_config();
+                    self.refresh_ui();
                 }
                 None
             }

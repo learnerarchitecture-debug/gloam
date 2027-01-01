@@ -795,6 +795,7 @@ pub fn start_page(config: &PageConfig) -> String {
     if config.private {
         out.push_str("<span class=\"pill private-pill\">Private tab</span>");
     }
+    out.push_str("<button class=\"pill\" type=\"button\" data-open-page=\"downloads\">Downloads</button>");
     out.push_str("<button class=\"pill\" type=\"button\" data-open-page=\"settings\">Settings</button>");
     out.push_str("<button class=\"pill\" type=\"button\" data-open-page=\"recipes\">Recipes</button>");
     out.push_str("<button class=\"pill\" type=\"button\" data-open-page=\"about\">About</button>");

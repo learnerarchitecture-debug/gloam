@@ -162,7 +162,7 @@ open class MainActivity : Activity() {
             if (!downloads.hasActive()) return
             val tab = activeTab() ?: return
             if (tab.isPanel && tab.url == "gloam://downloads") refreshActivePanel()
-            snackHandler.postDelayed(this, 900)
+            snackHandler.postDelayed(this, 500)
         }
     }
 
@@ -807,7 +807,10 @@ open class MainActivity : Activity() {
                 if (isPrivate) {
                     confirmPrivateDownload(url, mimeType)
                 } else {
-                    startGloamDownload(url, mimeType, settings.userAgentString)
+                    startGloamDownload(
+                        url, mimeType, settings.userAgentString,
+                        runCatching { this@web.url }.getOrNull().orEmpty()
+                    )
                 }
             }
         }
@@ -960,6 +963,7 @@ open class MainActivity : Activity() {
         val tab = activeTab() ?: return
         if (!tab.isPanel) return
         val container = tab.view as? ViewGroup ?: return
+        val previousScroll = (container.getChildAt(0) as? ScrollView)?.scrollY ?: 0
         container.removeAllViews()
         panelBuilders[tab.id]?.invoke()?.let { built ->
             container.addView(
@@ -969,6 +973,7 @@ open class MainActivity : Activity() {
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
             )
+            (built as? ScrollView)?.post { built.scrollY = previousScroll }
         }
     }
 
@@ -1693,8 +1698,15 @@ open class MainActivity : Activity() {
     }
 
     /** Normal-tab downloads go through Gloam's own resumable manager. */
-    private fun startGloamDownload(url: String, mimeType: String?, userAgent: String?) {
-        val task = downloads.enqueue(url, null, mimeType, userAgent, featureStore.downloadAutoSort)
+    private fun startGloamDownload(
+        url: String,
+        mimeType: String?,
+        userAgent: String?,
+        pageUrl: String = ""
+    ) {
+        val task = downloads.enqueue(
+            url, null, mimeType, userAgent, featureStore.downloadAutoSort, pageUrl
+        )
         if (task == null) {
             toast(getString(R.string.download_failed))
             return
@@ -1721,7 +1733,7 @@ open class MainActivity : Activity() {
             if (items.any { it.active }) {
                 body.addView(sheetNote(getString(R.string.downloads_active_note), R.drawable.ic_download))
                 snackHandler.removeCallbacks(downloadsRefresh)
-                snackHandler.postDelayed(downloadsRefresh, 900)
+                snackHandler.postDelayed(downloadsRefresh, 500)
             }
             scroll
         }
@@ -1750,21 +1762,54 @@ open class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         titles.addView(GloamUi.text(this, task.fileName, 13.5f, GloamUi.TEXT, GloamUi.BODY_FAMILY, 600, 2))
+        val percent = if (task.total > 0) {
+            (task.received * 100 / task.total).coerceIn(0, 100)
+        } else -1
+        val eta = DownloadNaming.etaSeconds(task.received, task.total, task.speed)
         val statusText = when (task.status) {
             GloamDownloads.Status.RUNNING -> {
-                val pct = if (task.total > 0) " · ${task.received * 100 / task.total}%" else ""
-                "Downloading$pct"
+                val bits = ArrayList<String>()
+                bits.add("Downloading")
+                if (percent >= 0) bits.add("$percent%")
+                if (task.speed > 0) bits.add("${downloadSize(task.speed)}/s")
+                if (eta >= 0) bits.add("${downloadEta(eta)} left")
+                if (task.connections > 1) bits.add("${task.connections} connections")
+                bits.joinToString(" · ")
             }
             GloamDownloads.Status.QUEUED -> "Queued…"
-            GloamDownloads.Status.PAUSED -> "Paused · ${downloadSize(task.received)}"
+            GloamDownloads.Status.PAUSED -> {
+                val pct = if (percent >= 0) " · $percent%" else ""
+                "Paused · ${downloadSize(task.received)}$pct"
+            }
             GloamDownloads.Status.DONE -> "Done · ${downloadSize(task.received)}"
             GloamDownloads.Status.FAILED ->
                 "Failed · ${task.error.ifBlank { "check the connection" }}"
         }
+        val statusColor = when (task.status) {
+            GloamDownloads.Status.RUNNING -> accent
+            GloamDownloads.Status.DONE -> GloamUi.SIGNAL
+            GloamDownloads.Status.FAILED -> GloamUi.DANGER
+            GloamDownloads.Status.PAUSED -> GloamUi.WARNING
+            GloamDownloads.Status.QUEUED -> GloamUi.TEXT_MUTED
+        }
         titles.addView(
             GloamUi.text(
-                this, "$statusText · ${downloads.folderLabel(task)}",
-                11f, GloamUi.TEXT_MUTED, GloamUi.BODY_FAMILY, 500, 1
+                this, statusText, 11f, statusColor, GloamUi.BODY_FAMILY, 600, 2
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(3) }
+            }
+        )
+        val sizeLine = if (task.total > 0) {
+            "${downloadSize(task.received)} of ${downloadSize(task.total)} · ${downloads.folderLabel(task)}"
+        } else {
+            "${downloadSize(task.received)} downloaded · ${downloads.folderLabel(task)}"
+        }
+        titles.addView(
+            GloamUi.text(
+                this, sizeLine, 10.5f, GloamUi.TEXT_MUTED, GloamUi.BODY_FAMILY, 400, 2
             ).apply {
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1772,13 +1817,42 @@ open class MainActivity : Activity() {
                 ).apply { topMargin = dp(2) }
             }
         )
+        val sourcePage = task.pageUrl.ifBlank { task.url }
+        val sourceHost = Shield.hostOf(sourcePage).ifBlank { "unknown source" }
+        titles.addView(
+            GloamUi.text(
+                this, "From $sourceHost · $sourcePage", 10.5f, GloamUi.TEXT_MUTED,
+                GloamUi.BODY_FAMILY, 400, 2
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(2) }
+            }
+        )
+        if (task.pageUrl.isNotBlank() && task.pageUrl != task.url) {
+            val fileHost = Shield.hostOf(task.url).ifBlank { "unknown host" }
+            titles.addView(
+                GloamUi.text(
+                    this, "File · $fileHost · ${task.url}", 10f, GloamUi.TEXT_MUTED,
+                    GloamUi.BODY_FAMILY, 400, 1
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(1) }
+                }
+            )
+        }
         top.addView(titles)
         row.addView(top)
-        if (task.status == GloamDownloads.Status.RUNNING && task.total > 0) {
+        if ((task.status == GloamDownloads.Status.RUNNING ||
+                task.status == GloamDownloads.Status.PAUSED) && task.total > 0
+        ) {
             row.addView(
                 ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
                     max = 100
-                    progress = (task.received * 100 / task.total).toInt().coerceIn(0, 100)
+                    progress = percent.coerceIn(0L, 100L).toInt()
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, dp(4)
                     ).apply { topMargin = dp(8) }
@@ -1864,6 +1938,12 @@ open class MainActivity : Activity() {
         bytes < 1024 * 1024 -> "${bytes / 1024} KB"
         bytes < 1024L * 1024 * 1024 -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1048576.0)
         else -> String.format(java.util.Locale.US, "%.2f GB", bytes / 1073741824.0)
+    }
+
+    private fun downloadEta(seconds: Long): String = when {
+        seconds < 60 -> "${seconds}s"
+        seconds < 3600 -> "${seconds / 60}m ${seconds % 60}s"
+        else -> "${seconds / 3600}h ${(seconds % 3600) / 60}m"
     }
 
     private fun openGloamDownload(task: GloamDownloads.Task) {

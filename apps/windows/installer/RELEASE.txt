@@ -1,4 +1,4 @@
-GLOAM 1.4.0 - WINDOWS
+GLOAM 1.4.1 - WINDOWS
 =====================
 
 Thank you for trying Gloam.
@@ -13,8 +13,19 @@ WHAT THIS IS
   a full Chromium fork; the long-term engine direction is a full Chromium
   fork with adblock-rust, as described in docs\V1.1_ROADMAP.md.
 
-WHAT WORKS IN 1.4.0
+WHAT WORKS IN 1.4.1
   - Tabs, omnibox, back / forward / reload / home, bookmarks, menu shortcuts
+  - Downloads hub: menu > Downloads (or Ctrl+J, or gloam://downloads) lists
+    every file you download with its name, live progress (bytes of total,
+    percent, speed and ETA), the parallel connections in use and the page it
+    came from (source title/URL and file host). Pause, resume, cancel, open,
+    show in folder, remove and clear finished all work from the list. Files
+    are saved to Downloads\Gloam and recorded only on this PC; private-tab
+    downloads are never recorded or listed. Large files download over up to
+    six parallel connections when the server supports HTTP Range and are
+    merged automatically, so downloads use more of your Wi-Fi / internet
+    capacity; interrupted downloads resume from where they stopped. Shields
+    keep blocking ads and trackers on the source page while downloading.
   - Instant new tabs: opening a new tab switches to it immediately and opens
     Gloam's local start page with no network wait
   - Check for updates: menu > Check for updates opens Settings > Updates and
@@ -79,13 +90,21 @@ WHAT WORKS IN 1.4.0
     after a successful install; cancelling the installer keeps it for retry.
     The latest Release is published there; future Releases with a higher tag
     are detected automatically.
-  - What's new in 1.4.0: this Windows build adds SketchUp, Revit and AutoCAD
-    reference bangs, editable custom bangs (Settings > Search, with {q} or %s
-    query templates; shown as chips on the start and private home pages and
-    resolved in the omnibox), a read-only Phone notes widget on the new-tab
-    page fed by Android sync protocol v2, opaque storage/echo of the phone's
-    opt-in encrypted vault envelope, and automatic cleanup of the downloaded
-    installer after a successful install. Android 1.4.0 adds per-site Shield
+  - What's new in 1.4.1: this Windows build adds the Downloads hub
+    (gloam://downloads, menu > Downloads, Ctrl+J) with per-file live
+    progress, speed/ETA, connection count and source page, plus faster
+    multi-connection downloads (up to six parallel HTTP Range connections,
+    merged on completion, resumable per segment). Everything stays local and
+    private-tab downloads are never recorded. Android 1.4.1 upgrades its
+    download manager to parallel segmented transfers and shows live
+    speed/ETA/percent plus the source page in its Downloads panel. 1.4.0
+    (carried over): SketchUp, Revit and AutoCAD reference bangs, editable
+    custom bangs (Settings > Search, with {q} or %s query templates; shown as
+    chips on the start and private home pages and resolved in the omnibox), a
+    read-only Phone notes widget on the new-tab page fed by Android sync
+    protocol v2, opaque storage/echo of the phone's opt-in encrypted vault
+    envelope, and automatic cleanup of the downloaded installer after a
+    successful install. Android 1.4.0 adds per-site Shield
     controls and an element picker/zapper, scriptlets (##+js) and $removeparam
     rewrites, a reading list with offline pages, tab groups and workspaces, a
     notes pinboard, a per-site permission manager, the opt-in encrypted vault

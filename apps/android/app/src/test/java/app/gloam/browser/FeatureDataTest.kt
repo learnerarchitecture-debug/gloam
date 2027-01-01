@@ -239,6 +239,34 @@ class FeatureDataTest {
     }
 
     @Test
+    fun downloadParallelPlanSplitsRangesAndEstimatesEta() {
+        assertEquals(1, DownloadNaming.connectionsFor(-1))
+        assertEquals(1, DownloadNaming.connectionsFor(100L * 1024))
+        assertEquals(2, DownloadNaming.connectionsFor(1024L * 1024))
+        assertEquals(4, DownloadNaming.connectionsFor(8L * 1024 * 1024))
+        assertEquals(6, DownloadNaming.connectionsFor(100L * 1024 * 1024))
+        val cr = DownloadNaming.parseContentRange("bytes 100-199/1000")
+        assertNotNull(cr)
+        assertEquals(100L, cr!![0])
+        assertEquals(199L, cr[1])
+        assertEquals(1000L, cr[2])
+        assertNull(DownloadNaming.parseContentRange("bytes */1000"))
+        assertNull(DownloadNaming.parseContentRange(null))
+        val ranges = (0 until 3).map { DownloadNaming.segmentRange(10, it, 3)!! }
+        assertEquals(0L, ranges[0][0])
+        assertEquals(3L, ranges[0][1])
+        assertEquals(4L, ranges[1][0])
+        assertEquals(6L, ranges[1][1])
+        assertEquals(7L, ranges[2][0])
+        assertEquals(9L, ranges[2][1])
+        assertEquals(10L, ranges.sumOf { it[1] - it[0] + 1 })
+        assertNull(DownloadNaming.segmentRange(2, 2, 3))
+        assertEquals(12L, DownloadNaming.etaSeconds(400, 1000, 50))
+        assertEquals(-1L, DownloadNaming.etaSeconds(1000, 1000, 50))
+        assertEquals(-1L, DownloadNaming.etaSeconds(0, 1000, 0))
+    }
+
+    @Test
     fun vaultCryptoRoundTripsAndRejectsTampering() {
         val plain = "{\"logins\":[{\"site\":\"example.com\",\"password\":\"p@ss\"}]}"
         val env = VaultCrypto.encrypt(plain, "device-secret", iterations = 2000)

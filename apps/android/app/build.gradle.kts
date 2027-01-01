@@ -29,8 +29,8 @@ android {
         applicationId = "app.gloam.browser"
         minSdk = 29
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.4.0"
+        versionCode = 9
+        versionName = "1.4.1"
 
         // Engine integration (Chromium fork / engine adapter) lands in a later
         // milestone; abiFilters will be added with the native core (UniFFI).
