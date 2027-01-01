@@ -45,6 +45,36 @@
 .dl-badge.queued { color: var(--blueprint, #5BA8FF); border-color: color-mix(in srgb, var(--blueprint, #5BA8FF) 42%, var(--line, #243041)); }
 .dl-badge.done { color: var(--signal, #3DDC97); border-color: color-mix(in srgb, var(--signal, #3DDC97) 42%, var(--line, #243041)); }
 .dl-badge.failed { color: var(--accent2, #FF5C7A); border-color: color-mix(in srgb, var(--accent2, #FF5C7A) 42%, var(--line, #243041)); }
+.dl-risk {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  letter-spacing: .04em; text-transform: uppercase;
+  border: 1px solid var(--line, #243041);
+}
+.dl-risk.dangerous {
+  color: var(--accent2, #FF5C7A);
+  border-color: color-mix(in srgb, var(--accent2, #FF5C7A) 55%, var(--line, #243041));
+  background: color-mix(in srgb, var(--accent2, #FF5C7A) 10%, var(--panel, #151F2C));
+}
+.dl-risk.caution {
+  color: #F0B35B;
+  border-color: color-mix(in srgb, #F0B35B 50%, var(--line, #243041));
+  background: color-mix(in srgb, #F0B35B 9%, var(--panel, #151F2C));
+}
+.dl-risk-note {
+  border-radius: 12px; padding: 9px 12px; font-size: 12px; line-height: 1.5;
+  border: 1px solid var(--line, #243041);
+}
+.dl-risk-note.dangerous {
+  color: var(--accent2, #FF5C7A);
+  border-color: color-mix(in srgb, var(--accent2, #FF5C7A) 40%, var(--line, #243041));
+  background: color-mix(in srgb, var(--accent2, #FF5C7A) 8%, transparent);
+}
+.dl-risk-note.caution {
+  color: #F0B35B;
+  border-color: color-mix(in srgb, #F0B35B 38%, var(--line, #243041));
+  background: color-mix(in srgb, #F0B35B 7%, transparent);
+}
 .dl-pct {
   flex: 0 0 auto; font-family: "Cascadia Mono", "Consolas", monospace;
   font-size: 20px; font-weight: 700; color: var(--text, #E8EDF3); min-width: 64px; text-align: right;

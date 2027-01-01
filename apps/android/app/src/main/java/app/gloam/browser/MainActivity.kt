@@ -1704,6 +1704,58 @@ open class MainActivity : Activity() {
         userAgent: String?,
         pageUrl: String = ""
     ) {
+        // Download Guard: executable/script/installer types and the
+        // double-extension trick need an explicit yes first. The check is
+        // local and offline; declining downloads nothing and records nothing.
+        val name = DownloadNaming.fileNameFrom(url)
+        if (DownloadNaming.riskFor(name) == "dangerous") {
+            confirmRiskyDownload(name, DownloadNaming.isDoubleExtension(name)) {
+                enqueueGloamDownload(url, mimeType, userAgent, pageUrl)
+            }
+            return
+        }
+        enqueueGloamDownload(url, mimeType, userAgent, pageUrl)
+    }
+
+    /** Confirmation sheet shown before a risky (dangerous-type) download. */
+    private fun confirmRiskyDownload(
+        name: String,
+        doubleExtension: Boolean,
+        onProceed: () -> Unit
+    ) {
+        val note = if (doubleExtension) {
+            getString(R.string.risky_download_note_double, name)
+        } else {
+            getString(R.string.risky_download_note, name)
+        }
+        openSheet(
+            title = getString(R.string.risky_download_title),
+            subtitle = name,
+            footer = { footer ->
+                footer.addView(
+                    GloamUi.dangerButton(this, getString(R.string.risky_download_confirm)) {
+                        closeSheet()
+                        onProceed()
+                    }
+                )
+                footer.addView(
+                    GloamUi.outlineButton(this, getString(R.string.sheet_cancel), privateWindow) {
+                        closeSheet()
+                    }
+                )
+            }
+        ) { body ->
+            body.addView(sheetNote(note, R.drawable.ic_shield, GloamUi.DANGER))
+        }
+    }
+
+    /** Hands an accepted download to Gloam's own resumable manager. */
+    private fun enqueueGloamDownload(
+        url: String,
+        mimeType: String?,
+        userAgent: String?,
+        pageUrl: String
+    ) {
         val task = downloads.enqueue(
             url, null, mimeType, userAgent, featureStore.downloadAutoSort, pageUrl
         )
@@ -1841,6 +1893,30 @@ open class MainActivity : Activity() {
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { topMargin = dp(1) }
+                }
+            )
+        }
+        // Download Guard: keep risky file types visibly flagged in the list.
+        val riskNote = when {
+            task.risk == "dangerous" && task.doubleExtension ->
+                getString(R.string.download_risk_double_note)
+            task.risk == "dangerous" ->
+                getString(R.string.download_risk_dangerous_note)
+            task.risk == "caution" ->
+                getString(R.string.download_risk_caution_note)
+            else -> null
+        }
+        if (riskNote != null) {
+            val riskColor = if (task.risk == "dangerous") GloamUi.DANGER else GloamUi.WARNING
+            titles.addView(
+                GloamUi.text(
+                    this, "⚠ $riskNote", 10f, riskColor,
+                    GloamUi.BODY_FAMILY, 500, 2
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(3) }
                 }
             )
         }
@@ -4274,11 +4350,21 @@ open class MainActivity : Activity() {
                         accentHex = accent, chevron = true
                     ) {
                         closeSheet()
-                        val task = downloads.enqueue(url, null, null, null, featureStore.downloadAutoSort)
-                        if (task == null) {
-                            toast("That link can't be downloaded directly")
+                        val proceed: () -> Unit = {
+                            val task = downloads.enqueue(url, null, null, null, featureStore.downloadAutoSort)
+                            if (task == null) {
+                                toast("That link can't be downloaded directly")
+                            } else {
+                                toast("Downloading ${task.fileName}")
+                            }
+                        }
+                        // Download Guard: media is usually safe, but the same
+                        // local type check protects unusual sniffer results.
+                        val name = DownloadNaming.fileNameFrom(url)
+                        if (DownloadNaming.riskFor(name) == "dangerous") {
+                            confirmRiskyDownload(name, DownloadNaming.isDoubleExtension(name), proceed)
                         } else {
-                            toast("Downloading ${task.fileName}")
+                            proceed()
                         }
                     }
                 )

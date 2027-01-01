@@ -270,6 +270,72 @@ pub fn file_name_from(url: &str, content_disposition: Option<&str>, suggested_pa
     }
 }
 
+// ---------------------------------------------------------------------------
+// Download Guard: local, offline risk classification by file type
+// ---------------------------------------------------------------------------
+
+/// Local risk verdict for a downloaded file. Computed purely from the file
+/// name — no network lookups, no reputation services, nothing leaves the PC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Risk {
+    Safe,
+    Caution,
+    Dangerous,
+}
+
+impl Risk {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Risk::Safe => "safe",
+            Risk::Caution => "caution",
+            Risk::Dangerous => "dangerous",
+        }
+    }
+}
+
+/// Extensions whose files can run code on Windows (or hide running code).
+const DANGEROUS_EXTS: &[&str] = &[
+    "exe", "msi", "msp", "bat", "cmd", "com", "scr", "ps1", "psm1", "vbs", "vbe", "js", "jse",
+    "wsf", "wsh", "jar", "apk", "cpl", "hta", "lnk", "pif", "reg", "scf", "chm", "iso", "img",
+    "vhd", "vhdx", "sys", "ocx", "gadget", "application", "appref-ms", "shb",
+];
+
+/// Extensions that are documents/archives users open all the time but that can
+/// carry unsafe content (archives hold anything; Office macro docs run code).
+const CAUTION_EXTS: &[&str] = &[
+    "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "cab", "ace", "arj", "lzh", "docm",
+    "xlsm", "pptm", "xlam", "ppam", "dotm", "xltm", "potm", "one", "appx", "msix", "deb", "rpm",
+];
+
+fn file_extension(name: &str) -> &str {
+    match name.rfind('.') {
+        Some(index) if index + 1 < name.len() => &name[index + 1..],
+        _ => "",
+    }
+}
+
+/// Classify a download by its file name:
+/// - `dangerous`: executable/script/installer/disk-image types, including the
+///   classic double-extension trick (`invoice.pdf.exe`).
+/// - `caution`: archives and macro-enabled Office documents.
+/// - everything else is `safe`.
+///
+/// Returns `(risk, double_extension)`. Pure and offline; unit-tested below.
+pub fn classify_risk(file_name: &str) -> (Risk, bool) {
+    let lower = file_name.to_ascii_lowercase();
+    let ext = file_extension(&lower);
+    let dots = lower.matches('.').count();
+    let double_extension = DANGEROUS_EXTS.contains(&ext) && dots >= 2;
+    if DANGEROUS_EXTS.contains(&ext) {
+        return (Risk::Dangerous, double_extension);
+    }
+    if CAUTION_EXTS.contains(&ext) {
+        return (Risk::Caution, false);
+    }
+    (Risk::Safe, false)
+}
+
 /// Parse `Content-Range: bytes start-end/total` (total may be `*`).
 pub fn parse_content_range(header: &str) -> Option<(u64, u64, Option<u64>)> {
     let lower = header.to_ascii_lowercase();
@@ -1341,6 +1407,10 @@ pub struct DownloadView {
     /// Seconds remaining while known; 0 otherwise.
     pub eta_seconds: u64,
     pub connections: u32,
+    /// safe | caution | dangerous (Download Guard, from the file name)
+    pub risk: String,
+    /// True for the double-extension trick (e.g. `invoice.pdf.exe`).
+    pub double_extension: bool,
     pub error: String,
     pub created_at: u64,
     pub completed_at: u64,
@@ -1363,6 +1433,10 @@ struct TaskRecord {
     total: u64,
     #[serde(default)]
     connections: u32,
+    #[serde(default)]
+    risk: String,
+    #[serde(default)]
+    double_extension: bool,
     #[serde(default)]
     error: String,
     created_at: u64,
@@ -1554,6 +1628,12 @@ impl DownloadRuntime {
                     } else {
                         0
                     },
+                    risk: if task.risk.is_empty() {
+                        "safe".to_string()
+                    } else {
+                        task.risk.clone()
+                    },
+                    double_extension: task.double_extension,
                     error: task.error.clone(),
                     created_at: task.created_at,
                     completed_at: task.completed_at,
@@ -1577,6 +1657,7 @@ impl DownloadRuntime {
             content_disposition.as_deref(),
             suggested_path.as_deref(),
         );
+        let (risk, double_extension) = classify_risk(&file_name);
         let dir = download_dir();
         fs::create_dir_all(&dir)
             .map_err(|e| format!("Could not create the Gloam downloads folder: {e}"))?;
@@ -1603,6 +1684,8 @@ impl DownloadRuntime {
             received: 0,
             total: 0,
             connections: 0,
+            risk: risk.as_str().to_string(),
+            double_extension,
             error: String::new(),
             created_at: now_unix(),
             completed_at: 0,
@@ -2026,6 +2109,39 @@ mod tests {
             file_name_from("https://x.test/a", Some("attachment; filename*=UTF-8''caf%C3%A9.pdf"), None),
             "café.pdf"
         );
+    }
+
+    #[test]
+    fn classifies_download_risk_offline() {
+        assert_eq!(classify_risk("blueprint.pdf").0, Risk::Safe);
+        assert_eq!(classify_risk("photo.jpg").0, Risk::Safe);
+        assert_eq!(classify_risk("model.ifc").0, Risk::Safe);
+        assert_eq!(classify_risk("no-extension").0, Risk::Safe);
+
+        assert_eq!(classify_risk("setup.exe").0, Risk::Dangerous);
+        assert_eq!(classify_risk("SETUP.EXE").0, Risk::Dangerous);
+        assert_eq!(classify_risk("tool.msi").0, Risk::Dangerous);
+        assert_eq!(classify_risk("script.ps1").0, Risk::Dangerous);
+        assert_eq!(classify_risk("app.apk").0, Risk::Dangerous);
+        assert_eq!(classify_risk("disk.iso").0, Risk::Dangerous);
+
+        assert_eq!(classify_risk("archive.zip").0, Risk::Caution);
+        assert_eq!(classify_risk("report.xlsm").0, Risk::Caution);
+        assert_eq!(classify_risk("backup.tar.gz").0, Risk::Caution);
+
+        // The classic double-extension trick stays dangerous and is flagged.
+        let (risk, double) = classify_risk("invoice.pdf.exe");
+        assert_eq!(risk, Risk::Dangerous);
+        assert!(double);
+        let (risk, double) = classify_risk("photo.jpg.scr");
+        assert_eq!(risk, Risk::Dangerous);
+        assert!(double);
+        // A plain executable is dangerous but not a double extension.
+        let (risk, double) = classify_risk("installer.exe");
+        assert_eq!(risk, Risk::Dangerous);
+        assert!(!double);
+        // Safe files never carry the double-extension flag.
+        assert!(!classify_risk("notes.txt").1);
     }
 
     #[test]

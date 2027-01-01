@@ -1001,6 +1001,48 @@ object DownloadNaming {
     /** Seconds remaining at [speed] bytes/second, or -1 when unknown. */
     fun etaSeconds(received: Long, total: Long, speed: Long): Long =
         if (speed > 0L && total > received) (total - received) / speed else -1L
+
+    // ------------------------------------------------------------- Download Guard
+
+    /**
+     * Local, offline risk verdict for a downloaded file: "safe", "caution" or
+     * "dangerous". Computed purely from the file name — no network lookups and
+     * nothing leaves the device. Dangerous types can run code on the device
+     * (executables, scripts, installers, disk images); caution types are
+     * archives and macro-enabled documents that can carry anything.
+     */
+    fun riskFor(fileName: String): String {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (ext.isEmpty()) return "safe"
+        if (ext in DANGEROUS_EXTS) return "dangerous"
+        if (ext in CAUTION_EXTS) return "caution"
+        return "safe"
+    }
+
+    /**
+     * True for the classic double-extension disguise (e.g. `invoice.pdf.exe`):
+     * a dangerous final extension preceded by at least one other extension.
+     */
+    fun isDoubleExtension(fileName: String): Boolean {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (ext.isEmpty() || ext !in DANGEROUS_EXTS) return false
+        return fileName.dropLast(ext.length + 1).contains('.')
+    }
+
+    /** Extensions whose files can run code (mirrors the Windows guard list). */
+    private val DANGEROUS_EXTS = setOf(
+        "exe", "msi", "msp", "bat", "cmd", "com", "scr", "ps1", "psm1", "vbs", "vbe",
+        "js", "jse", "wsf", "wsh", "jar", "apk", "cpl", "hta", "lnk", "pif", "reg",
+        "scf", "chm", "iso", "img", "vhd", "vhdx", "sys", "ocx", "gadget",
+        "application", "appref-ms", "shb"
+    )
+
+    /** Archives and macro documents: usable, but they can carry anything. */
+    private val CAUTION_EXTS = setOf(
+        "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "cab", "ace", "arj",
+        "lzh", "docm", "xlsm", "pptm", "xlam", "ppam", "dotm", "xltm", "potm",
+        "one", "appx", "msix", "deb", "rpm"
+    )
 }
 
 // ----------------------------------------------------------------- vault crypto

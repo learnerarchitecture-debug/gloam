@@ -3106,6 +3106,29 @@ impl App {
                 // the tab is still on it, then let the local manager fetch.
                 let private = self.tab(tab_id).map(|tab| tab.private).unwrap_or(true);
                 if !private {
+                    // Download Guard: executables, scripts, installers and the
+                    // double-extension trick need an explicit yes first. The
+                    // check is local and offline; declining records nothing
+                    // and downloads nothing.
+                    let guard_name = downloads::file_name_from(
+                        &url,
+                        if content_disposition.trim().is_empty() {
+                            None
+                        } else {
+                            Some(content_disposition.as_str())
+                        },
+                        if suggested_path.trim().is_empty() {
+                            None
+                        } else {
+                            Some(suggested_path.as_str())
+                        },
+                    );
+                    let (risk, double_extension) = downloads::classify_risk(&guard_name);
+                    if risk == downloads::Risk::Dangerous
+                        && !confirm_risky_download(self.hwnd, &guard_name, double_extension)
+                    {
+                        return None;
+                    }
                     let (page_url, page_title) = self
                         .tab(tab_id)
                         .map(|tab| {
@@ -3465,6 +3488,35 @@ fn run_script(webview: &ICoreWebView2, script: &str) {
     let handler = ExecuteScriptCompletedHandler::create(Box::new(|_result, _json| Ok(())));
     let hstring = windows::core::HSTRING::from(script);
     let _ = unsafe { webview.ExecuteScript(PCWSTR::from_raw(hstring.as_ptr()), &handler) };
+}
+
+/// Download Guard: ask before fetching a file whose type can run code
+/// (executables, scripts, installers, disk images) or that uses the
+/// double-extension trick. Local and offline; the default answer is "No".
+fn confirm_risky_download(hwnd: HWND, file_name: &str, double_extension: bool) -> bool {
+    let message = if double_extension {
+        format!(
+            "\"{file_name}\"\n\nhas two file extensions (for example .pdf.exe). This is a \ncommon disguise trick used by malware.\n\n\
+             Files like this can run code and harm your computer or data.\nOnly download files from sources you trust.\n\nDownload anyway?"
+        )
+    } else {
+        format!(
+            "\"{file_name}\"\n\nis an executable, script or installer file.\n\n\
+             Files like this can run code and harm your computer or data.\nOnly download files from sources you trust.\n\nDownload anyway?"
+        )
+    };
+    let title = "Gloam — risky download";
+    let message_w: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+    let title_w: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let result = unsafe {
+        MessageBoxW(
+            Some(hwnd),
+            PCWSTR(message_w.as_ptr()),
+            PCWSTR(title_w.as_ptr()),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TASKMODAL,
+        )
+    };
+    result == IDYES
 }
 
 fn key_down(virtual_key: i32) -> bool {

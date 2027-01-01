@@ -1,4 +1,4 @@
-GLOAM 1.4.1 - WINDOWS
+GLOAM 1.4.2 - WINDOWS
 =====================
 
 Thank you for trying Gloam.
@@ -13,8 +13,14 @@ WHAT THIS IS
   a full Chromium fork; the long-term engine direction is a full Chromium
   fork with adblock-rust, as described in docs\V1.1_ROADMAP.md.
 
-WHAT WORKS IN 1.4.1
+WHAT WORKS IN 1.4.2
   - Tabs, omnibox, back / forward / reload / home, bookmarks, menu shortcuts
+  - Download Guard: every download is classified locally (offline; nothing
+    leaves your PC) by file type. Executables, scripts, installers, disk
+    images and double-extension names (invoice.pdf.exe) ask for an explicit
+    confirmation before downloading; archives and macro documents download
+    freely but stay flagged as caution. Risky files keep a warning badge in
+    the Downloads hub. Declining a download records nothing.
   - Downloads hub: menu > Downloads (or Ctrl+J, or gloam://downloads) lists
     every file you download with its name, live progress (bytes of total,
     percent, speed and ETA), the parallel connections in use and the page it
@@ -90,15 +96,17 @@ WHAT WORKS IN 1.4.1
     after a successful install; cancelling the installer keeps it for retry.
     The latest Release is published there; future Releases with a higher tag
     are detected automatically.
-  - What's new in 1.4.1: this Windows build adds the Downloads hub
-    (gloam://downloads, menu > Downloads, Ctrl+J) with per-file live
-    progress, speed/ETA, connection count and source page, plus faster
-    multi-connection downloads (up to six parallel HTTP Range connections,
-    merged on completion, resumable per segment). Everything stays local and
-    private-tab downloads are never recorded. Android 1.4.1 upgrades its
-    download manager to parallel segmented transfers and shows live
-    speed/ETA/percent plus the source page in its Downloads panel. 1.4.0
-    (carried over): SketchUp, Revit and AutoCAD reference bangs, editable
+  - What's new in 1.4.2: this Windows build adds Download Guard (local,
+    offline file-type risk check with confirmation prompts and Downloads hub
+    risk badges). Android 1.4.2 adds the same Download Guard with a
+    confirmation sheet and panel warnings. 1.4.1 (carried over): the Windows
+    Downloads hub (gloam://downloads, menu > Downloads, Ctrl+J) with
+    per-file live progress, speed/ETA, connection count and source page, plus
+    faster multi-connection downloads (up to six parallel HTTP Range
+    connections, merged on completion, resumable per segment); Android got
+    parallel segmented transfers and richer panel info. Everything stays
+    local and private-tab downloads are never recorded. 1.4.0 (carried
+    over): SketchUp, Revit and AutoCAD reference bangs, editable
     custom bangs (Settings > Search, with {q} or %s query templates; shown as
     chips on the start and private home pages and resolved in the omnibox), a
     read-only Phone notes widget on the new-tab page fed by Android sync

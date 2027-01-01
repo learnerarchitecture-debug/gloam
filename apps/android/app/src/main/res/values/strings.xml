@@ -211,6 +211,16 @@
     <string name="private_download_title">Private download</string>
     <string name="private_download_confirm">Download anyway</string>
     <string name="private_download_note">Private downloads use the system downloader and are never listed in Gloam\'s download manager or history.</string>
+
+    <string name="risky_download_title">Risky file type</string>
+    <string name="risky_download_note">%1$s can run code on your device. Only download files from sources you trust.</string>
+    <string name="risky_download_note_double">%1$s has two file extensions (like .pdf.exe) — a common malware disguise. Files like this can run code on your device. Only download files from sources you trust.</string>
+    <string name="risky_download_confirm">Download anyway</string>
+    <string name="download_risk_dangerous">Dangerous</string>
+    <string name="download_risk_caution">Caution</string>
+    <string name="download_risk_dangerous_note">Executable, script or installer files can run code. Only keep files from sources you trust.</string>
+    <string name="download_risk_double_note">Two extensions (like .pdf.exe) are a common malware disguise. Only keep this file if you trust the source.</string>
+    <string name="download_risk_caution_note">Archives and macro documents can carry anything. Scan the contents before opening.</string>
     <string name="downloads_active_note">Downloads continue in the background while Gloam is open. Pause any of them and resume later.</string>
     <string name="sync_vault_title">Sync an encrypted vault copy</string>
     <string name="sync_vault_desc">Sends an AES-256-GCM envelope of your saved logins and details over the paired local link. Gloam on Windows stores it sealed — it can never read it.</string>

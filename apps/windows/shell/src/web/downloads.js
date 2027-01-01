@@ -69,6 +69,36 @@
       '" data-dl-action="' + esc(action) + '" data-id="' + esc(id) + '">' + esc(label) + "</button>";
   }
 
+  function riskBadge(d) {
+    const risk = String(d.risk || "safe");
+    if (risk === "dangerous") {
+      return '<span class="dl-risk dangerous" title="Executable, script or installer file type">' +
+        "&#9888; Dangerous</span>";
+    }
+    if (risk === "caution") {
+      return '<span class="dl-risk caution" title="Archive or macro document">' +
+        "&#9888; Caution</span>";
+    }
+    return "";
+  }
+
+  function riskNote(d) {
+    const risk = String(d.risk || "safe");
+    if (risk === "dangerous" && d.doubleExtension) {
+      return '<div class="dl-risk-note dangerous">&#9888; This file has two extensions ' +
+        '(like .pdf.exe) — a common malware disguise. Only keep it if you trust the source.</div>';
+    }
+    if (risk === "dangerous") {
+      return '<div class="dl-risk-note dangerous">&#9888; Executable, script or installer files ' +
+        'can run code and harm your device. Only keep files from sources you trust.</div>';
+    }
+    if (risk === "caution") {
+      return '<div class="dl-risk-note caution">&#9888; Archives and macro documents can carry ' +
+        'anything. Scan the contents before opening.</div>';
+    }
+    return "";
+  }
+
   function hostOf(url) {
     try {
       const text = String(url || "");
@@ -158,6 +188,7 @@
     const error = status === "failed" && d.error
       ? '<div class="dl-error">' + esc(d.error) + "</div>"
       : "";
+    const risk = riskNote(d);
 
     return '<article class="dl-card ' + esc(status) + '" data-id="' + esc(d.id) + '">' +
       '<div class="dl-top">' +
@@ -166,7 +197,7 @@
           '<div class="dl-name">' + esc(d.fileName || "download") + "</div>" +
           '<div class="dl-statusline"><span class="dl-badge ' + esc(status) + '">' +
             esc(statusLabel(status)) + (running && pct > 0 ? " · " + esc(pct) + "%" : "") +
-          "</span></div>" +
+          "</span>" + riskBadge(d) + "</div>" +
         "</div>" +
         '<div class="dl-pct">' + (showPct ? esc(pct) + "%" : "") + "</div>" +
       "</div>" +
@@ -174,6 +205,7 @@
         esc(pct) + '"><span style="width:' + esc(pct) + '%"></span></div>' +
       '<div class="dl-metrics">' + metrics.join("") + "</div>" +
       '<div class="dl-detail">' + detail + "</div>" +
+      risk +
       error +
       '<div class="dl-actions">' + actions + "</div>" +
       "</article>";

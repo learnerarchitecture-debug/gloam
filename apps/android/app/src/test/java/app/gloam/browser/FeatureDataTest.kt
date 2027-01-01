@@ -267,6 +267,33 @@ class FeatureDataTest {
     }
 
     @Test
+    fun downloadGuardClassifiesRiskOffline() {
+        assertEquals("safe", DownloadNaming.riskFor("blueprint.pdf"))
+        assertEquals("safe", DownloadNaming.riskFor("photo.jpg"))
+        assertEquals("safe", DownloadNaming.riskFor("no-extension"))
+        assertEquals("safe", DownloadNaming.riskFor(""))
+
+        assertEquals("dangerous", DownloadNaming.riskFor("setup.exe"))
+        assertEquals("dangerous", DownloadNaming.riskFor("SETUP.EXE"))
+        assertEquals("dangerous", DownloadNaming.riskFor("tool.msi"))
+        assertEquals("dangerous", DownloadNaming.riskFor("script.ps1"))
+        assertEquals("dangerous", DownloadNaming.riskFor("app.apk"))
+        assertEquals("dangerous", DownloadNaming.riskFor("disk.iso"))
+
+        assertEquals("caution", DownloadNaming.riskFor("archive.zip"))
+        assertEquals("caution", DownloadNaming.riskFor("report.xlsm"))
+        assertEquals("caution", DownloadNaming.riskFor("backup.tar.gz"))
+
+        // The double-extension disguise stays dangerous and is flagged.
+        assertEquals("dangerous", DownloadNaming.riskFor("invoice.pdf.exe"))
+        assertTrue(DownloadNaming.isDoubleExtension("invoice.pdf.exe"))
+        assertTrue(DownloadNaming.isDoubleExtension("photo.jpg.scr"))
+        assertFalse(DownloadNaming.isDoubleExtension("installer.exe"))
+        assertFalse(DownloadNaming.isDoubleExtension("archive.zip"))
+        assertFalse(DownloadNaming.isDoubleExtension("notes.txt"))
+    }
+
+    @Test
     fun vaultCryptoRoundTripsAndRejectsTampering() {
         val plain = "{\"logins\":[{\"site\":\"example.com\",\"password\":\"p@ss\"}]}"
         val env = VaultCrypto.encrypt(plain, "device-secret", iterations = 2000)

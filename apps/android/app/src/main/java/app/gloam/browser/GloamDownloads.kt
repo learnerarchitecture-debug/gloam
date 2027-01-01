@@ -51,7 +51,11 @@ class GloamDownloads private constructor(context: Context) {
         /** Connections used (or planned) by the current transfer. */
         val connections: Int = 1,
         /** Transient live speed in bytes/second while running. */
-        val speed: Long = 0
+        val speed: Long = 0,
+        /** Download Guard verdict: safe | caution | dangerous (local, offline). */
+        val risk: String = "safe",
+        /** True for the double-extension disguise (e.g. invoice.pdf.exe). */
+        val doubleExtension: Boolean = false
     ) {
         val active: Boolean get() = status == Status.QUEUED || status == Status.RUNNING
         val terminal: Boolean get() = status == Status.DONE || status == Status.FAILED
@@ -119,7 +123,9 @@ class GloamDownloads private constructor(context: Context) {
                         error = o.optString("error"),
                         pageUrl = o.optString("pageUrl"),
                         connections = o.optInt("connections", 1).coerceIn(1, 8),
-                        speed = 0
+                        speed = 0,
+                        risk = o.optString("risk", "safe").ifBlank { "safe" },
+                        doubleExtension = o.optBoolean("doubleExtension", false)
                     )
                     if (task.url.isNotBlank() && task.fileName.isNotBlank()) tasks.add(task)
                 }
@@ -141,6 +147,7 @@ class GloamDownloads private constructor(context: Context) {
                         .put("received", t.received).put("total", t.total)
                         .put("createdAt", t.createdAt).put("error", t.error)
                         .put("pageUrl", t.pageUrl).put("connections", t.connections)
+                        .put("risk", t.risk).put("doubleExtension", t.doubleExtension)
                 )
             }
             val tmp = File(metaFile.parentFile, "downloads.json.tmp")
@@ -196,6 +203,10 @@ class GloamDownloads private constructor(context: Context) {
         val baseName = DownloadNaming.fileNameFrom(url, contentDisposition)
         val cleanMime = mime.orEmpty().trim()
         val source = if (isHttpUrl(pageUrl)) pageUrl else ""
+        // Download Guard: classify locally by file name; nothing is sent out.
+        val guardName = DownloadNaming.sanitize(baseName)
+        val risk = DownloadNaming.riskFor(guardName)
+        val doubleExtension = DownloadNaming.isDoubleExtension(guardName)
         synchronized(lock) {
             val (rel, name) = uniqueRelPath(autoSort, baseName)
             val id = ++nextId
@@ -209,7 +220,9 @@ class GloamDownloads private constructor(context: Context) {
                 received = 0,
                 total = -1,
                 createdAt = System.currentTimeMillis(),
-                pageUrl = source
+                pageUrl = source,
+                risk = risk,
+                doubleExtension = doubleExtension
             )
             tasks.add(task)
             persistLocked()
@@ -748,7 +761,7 @@ class GloamDownloads private constructor(context: Context) {
 
     companion object {
         private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36 Gloam/1.4.1"
+            "(KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36 Gloam/1.4.2"
 
         @Volatile
         private var instance: GloamDownloads? = null
