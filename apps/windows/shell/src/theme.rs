@@ -424,6 +424,8 @@ pub struct WidgetPrefs {
     pub calc: bool,
     pub convert: bool,
     pub grid: bool,
+    /// Quick notes synced from the paired Android phone (read-only on Windows).
+    pub phone_notes: bool,
 }
 
 impl Default for WidgetPrefs {
@@ -436,8 +438,98 @@ impl Default for WidgetPrefs {
             calc: true,
             convert: true,
             grid: true,
+            phone_notes: true,
         }
     }
+}
+
+/// A user-defined `!keyword` bang configured in Settings. The template is an
+/// HTTP(S) URL with `{q}` (or `%s`) where the query is inserted.
+pub const MAX_CUSTOM_BANGS: usize = 40;
+pub const MAX_BANG_KEYWORD_CHARS: usize = 32;
+pub const MAX_BANG_LABEL_CHARS: usize = 40;
+pub const MAX_BANG_TEMPLATE_CHARS: usize = 600;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CustomBang {
+    pub keyword: String,
+    pub label: String,
+    pub search: String,
+    pub home: String,
+}
+
+/// Normalise a bang keyword: trim, lower-case, drop a leading `!`, keep only
+/// letters, digits, `-` and `_`, capped at 32 characters.
+pub fn normalize_bang_keyword(raw: &str) -> String {
+    raw.trim()
+        .trim_start_matches('!')
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(MAX_BANG_KEYWORD_CHARS)
+        .collect()
+}
+
+/// Validate and normalise a custom bang search template. Accepts `{q}` or
+/// `%s` as the query placeholder and only HTTP(S) URLs.
+pub fn normalize_bang_template(raw: &str) -> Option<String> {
+    let mut t = raw.trim().to_string();
+    if t.is_empty() || t.chars().count() > MAX_BANG_TEMPLATE_CHARS {
+        return None;
+    }
+    let lower = t.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return None;
+    }
+    t = t.replace("%s", "{q}");
+    if !t.contains("{q}") {
+        return None;
+    }
+    Some(t)
+}
+
+impl CustomBang {
+    /// Return a cleaned bang, or `None` when the keyword or template is invalid.
+    pub fn normalized(self) -> Option<CustomBang> {
+        let keyword = normalize_bang_keyword(&self.keyword);
+        if keyword.is_empty() {
+            return None;
+        }
+        let search = normalize_bang_template(&self.search)?;
+        let mut label: String = self.label.trim().chars().take(MAX_BANG_LABEL_CHARS).collect();
+        if label.is_empty() {
+            label = keyword.clone();
+        }
+        let mut home = self.home.trim().chars().take(MAX_BANG_TEMPLATE_CHARS).collect::<String>();
+        if home.is_empty() {
+            home = search.replace("{q}", "");
+        }
+        let lower = home.to_ascii_lowercase();
+        if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+            home.clear();
+        }
+        Some(CustomBang { keyword, label, search, home })
+    }
+}
+
+/// Clean, de-duplicate and cap the custom bang list. First entry wins for
+/// duplicate keywords.
+pub fn normalize_custom_bangs(list: &mut Vec<CustomBang>) {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for raw in list.drain(..) {
+        if out.len() >= MAX_CUSTOM_BANGS {
+            break;
+        }
+        let Some(bang) = raw.normalized() else {
+            continue;
+        };
+        if seen.insert(bang.keyword.clone()) {
+            out.push(bang);
+        }
+    }
+    *list = out;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -466,6 +558,9 @@ pub struct Settings {
     /// Extra user-written filter rules (EasyList / uBlock Origin syntax)
     /// layered on top of the bundled Gloam Shield lists.
     pub custom_filters: String,
+    /// User-defined `!keyword` search bangs, editable in Settings.
+    #[serde(default)]
+    pub custom_bangs: Vec<CustomBang>,
     /// Record visited pages in local history (never applies to private tabs).
     pub history_enabled: bool,
     /// Chromium-style "Continue where you left off": reopen normal tabs on
@@ -504,6 +599,16 @@ pub struct Settings {
     pub sync_last_at: u64,
     pub sync_last_bookmarks: u32,
     pub sync_last_history: u32,
+    /// Quick notes synced from the paired Android phone (protocol v2). The
+    /// phone owns this list: each v2 push replaces it, so deletions on the
+    /// phone propagate too. The Windows start page shows them read-only.
+    #[serde(default)]
+    pub sync_notes: Vec<crate::sync::SyncNote>,
+    /// Opaque AES-256-GCM vault envelope received from the phone. Windows
+    /// stores and echoes it verbatim — it can never decrypt or read it.
+    #[serde(default)]
+    pub sync_vault_blob: String,
+    pub sync_last_notes: u32,
     pub note: String,
     pub bookmarks: Vec<Bookmark>,
     #[serde(default)]
@@ -524,6 +629,7 @@ impl Default for Settings {
             clock_24h: false,
             clean_urls: true,
             custom_filters: String::new(),
+            custom_bangs: Vec::new(),
             history_enabled: true,
             restore_tabs: false,
             block_popups: true,
@@ -543,6 +649,9 @@ impl Default for Settings {
             sync_last_at: 0,
             sync_last_bookmarks: 0,
             sync_last_history: 0,
+            sync_notes: Vec::new(),
+            sync_vault_blob: String::new(),
+            sync_last_notes: 0,
             note: String::new(),
             bookmarks: vec![
                 Bookmark { title: "ArchDaily".into(), url: "https://www.archdaily.com/".into() },
@@ -648,6 +757,10 @@ impl Settings {
         if !self.sync_last_device.is_empty() {
             self.sync_last_device = crate::sync::clean_device_name(&self.sync_last_device);
         }
+        crate::sync::clean_notes(&mut self.sync_notes);
+        if self.sync_vault_blob.len() > crate::sync::MAX_VAULT_BLOB_BYTES {
+            self.sync_vault_blob.clear();
+        }
         if !(75..=200).contains(&self.default_zoom) {
             self.default_zoom = 100;
         }
@@ -664,6 +777,7 @@ impl Settings {
         } else if self.custom_filters.len() != custom_trimmed.len() {
             self.custom_filters = custom_trimmed.to_string();
         }
+        normalize_custom_bangs(&mut self.custom_bangs);
         self.bookmarks.truncate(MAX_BOOKMARKS);
         self.bookmarks.retain(|b| !b.url.is_empty());
         for bookmark in &mut self.bookmarks {
@@ -707,6 +821,7 @@ impl Settings {
         self.clock_24h = defaults.clock_24h;
         self.clean_urls = defaults.clean_urls;
         self.custom_filters = defaults.custom_filters;
+        self.custom_bangs = defaults.custom_bangs;
         self.history_enabled = defaults.history_enabled;
         self.restore_tabs = defaults.restore_tabs;
         self.block_popups = defaults.block_popups;
@@ -726,6 +841,7 @@ impl Settings {
         self.sync_last_at = defaults.sync_last_at;
         self.sync_last_bookmarks = defaults.sync_last_bookmarks;
         self.sync_last_history = defaults.sync_last_history;
+        self.sync_last_notes = defaults.sync_last_notes;
     }
 
     /// Active-page bookmark toggle helper. Returns `true` when the URL is present.
@@ -1107,6 +1223,38 @@ mod tests {
         settings.search_new_tab = true;
         settings.reset_preferences();
         assert!(!settings.search_new_tab);
+    }
+
+    #[test]
+    fn custom_bangs_normalize_and_reset_with_preferences() {
+        assert_eq!(normalize_bang_keyword("  !Eigen-2 "), "eigen-2");
+        assert_eq!(normalize_bang_template("https://example.com/?s=%s").as_deref(), Some("https://example.com/?s={q}"));
+        assert!(normalize_bang_template("javascript:alert({q})").is_none());
+        assert!(normalize_bang_template("https://example.com/").is_none());
+        let mut settings = Settings::default();
+        settings.custom_bangs = vec![
+            CustomBang { keyword: "!Eigen".into(), label: "".into(), search: "https://example.com/s?q=%s".into(), home: "".into() },
+            CustomBang { keyword: "eigen".into(), label: "Duplicate".into(), search: "https://other.example/?q={q}".into(), home: "".into() },
+            CustomBang { keyword: "bad".into(), label: "Bad".into(), search: "ftp://example.com/?q={q}".into(), home: "".into() },
+            CustomBang { keyword: "noquery".into(), label: "No query".into(), search: "https://example.com/".into(), home: "".into() },
+        ];
+        settings.normalize();
+        assert_eq!(settings.custom_bangs.len(), 1);
+        assert_eq!(settings.custom_bangs[0].keyword, "eigen");
+        assert_eq!(settings.custom_bangs[0].label, "eigen");
+        assert_eq!(settings.custom_bangs[0].search, "https://example.com/s?q={q}");
+        assert_eq!(settings.custom_bangs[0].home, "https://example.com/s?q=");
+        settings.reset_preferences();
+        assert!(settings.custom_bangs.is_empty());
+        assert!(Settings::default().widgets.phone_notes);
+    }
+
+    #[test]
+    fn legacy_settings_enable_phone_notes_widget() {
+        let legacy = r##"{"widgets":{"clock":true,"shields":true,"note":true,"engine":true,"grid":true}}"##;
+        let settings: Settings = serde_json::from_str(legacy).unwrap();
+        assert!(settings.widgets.phone_notes);
+        assert!(settings.custom_bangs.is_empty());
     }
 
     #[test]

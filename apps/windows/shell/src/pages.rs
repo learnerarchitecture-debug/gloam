@@ -10,8 +10,8 @@ use serde::Serialize;
 
 use crate::history::HistoryEntry;
 use crate::recipes::{RecipeCard, RecipeLogEntry};
-use crate::sync::SyncInfo;
-use crate::theme::{Bookmark, ThemeInfo, WidgetPrefs};
+use crate::sync::{SyncInfo, SyncNote};
+use crate::theme::{Bookmark, CustomBang, ThemeInfo, WidgetPrefs};
 use crate::update::UpdateInfo;
 
 pub use crate::start_page::{private_start_page, start_page};
@@ -56,6 +56,10 @@ pub struct PageConfig {
     pub clock_24h: bool,
     pub clean_urls: bool,
     pub custom_filters: String,
+    /// User-defined `!keyword` bangs (Settings → Search).
+    pub custom_bangs: Vec<CustomBang>,
+    /// Quick notes synced from the paired Android phone (read-only here).
+    pub sync_notes: Vec<SyncNote>,
     pub history_enabled: bool,
     pub restore_tabs: bool,
     pub block_popups: bool,
@@ -383,15 +387,15 @@ pub fn about_page(config: &PageConfig) -> String {
     out.push_str("<section class=\"hero\">\n  <div class=\"eyebrow\">About Gloam</div>\n  <h1>A quiet, privacy-first browser for architecture.</h1>\n");
     out.push_str("  <p class=\"small\" style=\"max-width:760px;font-size:14px\">Gloam is developed by Ayush Gupta. This early Windows desktop release runs on the Chromium WebView2 runtime and uses Brave’s open-source <strong>adblock-rust</strong> engine with the bundled Gloam Shield suite: EasyList, EasyPrivacy, uBlock Origin filters, Peter Lowe's list, Gloam Base rules and Brave's scriptlet resources. It is not yet a full Chromium fork; the fork, encrypted DNS, location shifting and architecture studio remain on the roadmap. The installer and app are signed with a self-signed Gloam code-signing certificate (not a public CA), so Windows SmartScreen may still warn on first run until the certificate is trusted or a CA-issued certificate is used.</p>\n</section>\n");
     out.push_str("<div class=\"about-grid\">\n");
-    out.push_str("  <section class=\"about-card\"><h2>What works in v1.3.2</h2><ul>");
+    out.push_str("  <section class=\"about-card\"><h2>What works in v1.4.0</h2><ul>");
     out.push_str("<li>Chromium-powered tabs, omnibox, history-aware back/forward, reload and home, plus its own tab strip with drag-free arrangement.</li>");
     out.push_str("<li>Ad and tracker blocking across every website with adblock-rust (EasyList, EasyPrivacy, uBlock Origin filters, Peter Lowe's list, Gloam Base), cosmetic element hiding, scriptlet injection, redirect stubs, tracking-parameter stripping, custom filter rules in Settings, and a dedicated YouTube ad blocker (ad-free request shaping, response pruning and backstops).</li>");
-    out.push_str("<li>Tracking-parameter cleaning, architecture bangs such as !archdaily, !dezeen and !codes, and a per-engine search-tab option.</li>");
+    out.push_str("<li>Tracking-parameter cleaning, architecture bangs such as !archdaily, !dezeen, !codes, !sketchup, !revit and !autocad, editable custom bangs in Settings, and a per-engine search-tab option.</li>");
     out.push_str("<li>Private tabs using a separate WebView2 InPrivate profile, tinted chrome, a private badge and no history or session persistence.</li>");
     out.push_str("<li>A full Settings hub (gloam://settings): themes, accents, full dark mode (including web pages), startup, widgets, search engine, history manager, privacy toggles, custom filter rules, updates, resets and shortcuts.</li>");
     out.push_str("<li>Local browsing history you can filter, reopen or delete, with optional GPC/DNT request headers and pop-up blocking.</li>");
-    out.push_str("<li>Local-network Android sync: an opt-in pairing-code-protected endpoint that two-way merges bookmarks and history with the Gloam Android app over Wi-Fi (no account or cloud).</li>");
-    out.push_str("<li>Automatic updates: checks Gloam's built-in update source at startup, shows What’s new on the new-tab page, downloads the installer over HTTPS with progress, verifies its SHA-256 digest, installs silently and relaunches.</li>");
+    out.push_str("<li>Local-network Android sync v2: an opt-in pairing-code-protected endpoint that two-way merges bookmarks and history, receives the phone's quick notes (shown read-only on the new-tab page) and stores an opaque encrypted vault envelope it can never decrypt (no account or cloud).</li>");
+    out.push_str("<li>Automatic updates: checks Gloam's built-in update source at startup, shows What’s new on the new-tab page, downloads the installer over HTTPS with progress, verifies its SHA-256 digest, installs silently and relaunches. The downloaded installer removes itself after a successful install.</li>");
     out.push_str("<li>Live recipe engine with the shipped example automation recipes and an explain log.</li>");
     out.push_str("</ul></section>\n");
     out.push_str("  <section class=\"about-card\"><h2>On the roadmap</h2><ul>");

@@ -1,4 +1,4 @@
-GLOAM 1.3.2 - WINDOWS
+GLOAM 1.4.0 - WINDOWS
 =====================
 
 Thank you for trying Gloam.
@@ -13,7 +13,7 @@ WHAT THIS IS
   a full Chromium fork; the long-term engine direction is a full Chromium
   fork with adblock-rust, as described in docs\V1.1_ROADMAP.md.
 
-WHAT WORKS IN 1.3.2
+WHAT WORKS IN 1.4.0
   - Tabs, omnibox, back / forward / reload / home, bookmarks, menu shortcuts
   - Instant new tabs: opening a new tab switches to it immediately and opens
     Gloam's local start page with no network wait
@@ -37,7 +37,10 @@ WHAT WORKS IN 1.3.2
   - Google as the default search engine (DuckDuckGo, Brave Search, Bing,
     Startpage and Wikipedia also available); clicking the omnibox selects
     the whole address
-  - URL tracking-parameter cleaning and architecture bangs (gloam-url)
+  - URL tracking-parameter cleaning and architecture bangs (gloam-url),
+    including !archdaily, !dezeen, !divisare, !codes, !sketchup, !revit and
+    !autocad, plus editable custom !keyword bangs in Settings > Search (shown
+    as chips on the start and private home pages)
   - Private tabs on a separate WebView2 InPrivate profile, with tinted chrome
     and a clear Private indicator; private tabs open a dedicated private home
     page (violet palette, lock hero, privacy explainer, private search and
@@ -54,12 +57,17 @@ WHAT WORKS IN 1.3.2
     (shields, custom filter rules, URL cleaning, history recording, pop-ups,
     GPC/DNT), Android sync, browsing data clearing, updates, shortcuts, reset
     options and About
-  - Local-network Android sync: Settings > Device sync turns on a private
-    endpoint on your local network. Pair the Gloam Android app once with the
-    one-time code (the code is consumed at pairing); afterwards the phone
-    authenticates with its own long-lived device token and bookmarks and
-    history merge both ways over Wi-Fi. Paired devices can be forgotten at
-    any time. No account, no cloud relay and no telemetry.
+  - Local-network Android sync (protocol v2): Settings > Device sync turns on
+    a private endpoint on your local network. Pair the Gloam Android app once
+    with the one-time code (the code is consumed at pairing); afterwards the
+    phone authenticates with its own long-lived device token and bookmarks
+    and history merge both ways over Wi-Fi. The phone's quick notes are
+    synced too (phone-authoritative: each sync replaces this PC's copy, so
+    phone deletions propagate) and shown read-only in the Phone notes widget
+    on the new-tab page. An opt-in encrypted vault envelope from the phone is
+    stored verbatim (opaque; never parsed, decrypted or displayed on Windows)
+    and echoed back. Older sync clients keep working. Paired devices can be
+    forgotten at any time. No account, no cloud relay and no telemetry.
   - Auto-update through GitHub: Gloam checks the public repository
     learnerarchitecture-debug/gloam for newer Releases at startup and via
     menu > Check for updates (which opens Settings > Updates and checks
@@ -67,28 +75,28 @@ WHAT WORKS IN 1.3.2
     card with What's new, Download & install and Later. Gloam downloads the
     GloamSetup-*.exe asset directly from the Release over HTTPS, verifies its
     size, executable header and GitHub SHA-256 digest, runs the installer
-    silently and relaunches itself. The latest Release is published there;
-    future Releases with a higher tag are detected automatically.
-  - What's new in 1.3.2: this Windows build adds a new-tab calculator
-    widget and a unit converter widget (length, area, mass, volume, speed,
-    temperature; metric <-> imperial defaults and swap; toggle each in
-    Settings > Widgets). Windows and Android stay version-matched so earlier
-    installs detect and auto-update.
-  - Android 1.3.2 replaces the interim hardcoded Shield with a full on-device
-    filter engine reading the same bundled lists as Windows (Gloam Base,
-    EasyList, EasyPrivacy, uBlock Origin filters and privacy list, Peter
-    Lowe's list): ~155,000 network and element-hiding rules, document
-    exceptions, a YouTube document-start script, and Windows-matching
-    tracking-parameter URL cleaning. Top-level pages are never blocked by
-    ordinary ad rules (only explicit $document rules, with exceptions), so
-    sites fetch their content properly; element hiding and the YouTube script
-    run at document start, and private tabs get the same blocking. The Android
-    home calculator and unit converter are restyled in the latest Blue Hour
-    card system with bundled Sora / Inter / JetBrains Mono type, gradient keys,
-    pill category tabs and metric <-> imperial defaults. Android 1.3.2 also
-    keeps the card-based tab switcher, separate private windows, import hub,
-    encrypted vault, zoom persistence, find/reader/fullscreen/print and the
-    built-in updater.
+    silently and relaunches itself. The downloaded installer deletes itself
+    after a successful install; cancelling the installer keeps it for retry.
+    The latest Release is published there; future Releases with a higher tag
+    are detected automatically.
+  - What's new in 1.4.0: this Windows build adds SketchUp, Revit and AutoCAD
+    reference bangs, editable custom bangs (Settings > Search, with {q} or %s
+    query templates; shown as chips on the start and private home pages and
+    resolved in the omnibox), a read-only Phone notes widget on the new-tab
+    page fed by Android sync protocol v2, opaque storage/echo of the phone's
+    opt-in encrypted vault envelope, and automatic cleanup of the downloaded
+    installer after a successful install. Android 1.4.0 adds per-site Shield
+    controls and an element picker/zapper, scriptlets (##+js) and $removeparam
+    rewrites, a reading list with offline pages, tab groups and workspaces, a
+    notes pinboard, a per-site permission manager, the opt-in encrypted vault
+    sync, a resumable download manager with a media sniffer, reader mode
+    upgrades (font, size, theme, text-to-speech, archive), configurable
+    gestures and one-hand options, home customization (offline sun strip,
+    widgets, quick actions), private-tab extras (FLAG_SECURE toggle,
+    in-memory private history, private download confirmation), expanded
+    architecture bangs with editable custom bangs, and APK cleanup after a
+    successful update install. Windows and Android stay version-matched so
+    earlier installs detect and auto-update.
   - Local-only storage under %LOCALAPPDATA%\Gloam (settings.json, history.json,
     session.json, WebView2 profile). No telemetry is collected.
 
@@ -111,8 +119,9 @@ GOOD TO KNOW
     be removed client-side. The bundled filter lists are a snapshot; there is
     no signed component-update pipeline yet.
   - Sync is local-network only (your PC and phone on the same Wi-Fi, or USB
-    with adb reverse). It is not a cloud sync service and does not sync tabs
-    or passwords.
+    with adb reverse). It is not a cloud sync service and does not sync tabs.
+    Synced vault data is an opaque encrypted envelope the phone opts into;
+    Windows cannot decrypt or display it.
   - Gloam for Android is a WebView-based browser shell with a matching
     one-time pairing sync client, not a full Chromium fork yet.
   - Still on the roadmap: full Chromium fork, maintained DNS/DoH/DoT,

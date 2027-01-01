@@ -18,8 +18,29 @@ object HomePage {
     /** Virtual base URL reported by the WebView for local home documents. */
     const val BASE_URL = "https://gloam.local/"
 
+    /** Legacy signature: default widgets, built-in bangs, no sun strip. */
     fun html(private: Boolean, engineName: String, shieldsOn: Boolean, version: String): String =
-        if (private) privateHtml(engineName, version) else normalHtml(engineName, shieldsOn, version)
+        html(private, engineName, shieldsOn, version, HomeConfig(), Bangs.BUILT_IN, null, "")
+
+    /**
+     * Full v1.4 signature: [home] drives widget order/visibility and the quick
+     * actions, [bangs] the search chips (built-in + custom), and [sun] the
+     * offline sun/blue-hour strip for [sunCity] (null hides it / private mode).
+     */
+    fun html(
+        private: Boolean,
+        engineName: String,
+        shieldsOn: Boolean,
+        version: String,
+        home: HomeConfig,
+        bangs: List<Bang>,
+        sun: SunTimes?,
+        sunCity: String
+    ): String = if (private) {
+        privateHtml(engineName, version, bangs)
+    } else {
+        normalHtml(engineName, shieldsOn, version, home, bangs, sun, sunCity)
+    }
 
     private fun esc(value: String): String {
         val out = StringBuilder(value.length + 8)
@@ -43,14 +64,21 @@ object HomePage {
             "<path d=\"M8 10.5V7.6a4 4 0 0 1 8 0v2.9\"/>" +
             "<circle cx=\"12\" cy=\"15.5\" r=\"1.2\" fill=\"currentColor\" stroke=\"none\"/></svg>"
 
-    private const val BANGS =
-        "<button class=\"bang\" type=\"button\" data-bang=\"https://www.archdaily.com/\">!archdaily ArchDaily</button>" +
-            "<button class=\"bang\" type=\"button\" data-bang=\"https://www.dezeen.com/\">!dezeen Dezeen</button>" +
-            "<button class=\"bang\" type=\"button\" data-bang=\"https://divisare.com/\">!divisare Divisare</button>" +
-            "<button class=\"bang\" type=\"button\" data-bang=\"https://www.detail.de/en/\">!detail Detail</button>" +
-            "<button class=\"bang\" type=\"button\" data-bang=\"https://up.codes/\">!codes UpCodes</button>" +
-            "<button class=\"bang\" type=\"button\" data-bang=\"https://www.bimobject.com/en/\">!bimobject BIMobject</button>" +
-            "<button class=\"bang\" type=\"button\" data-bang=\"https://speckle.systems/\">!speckle Speckle</button>"
+    /** Search-bang chips: tapping one prefills the home search with !keyword. */
+    private fun bangChips(bangs: List<Bang>): String = buildString {
+        for (b in bangs) {
+            val kw = esc(b.keyword)
+            append("<button class=\"bang\" type=\"button\" data-bangkw=\"$kw\">!$kw ${esc(b.label)}</button>")
+        }
+    }
+
+    /** Quick-action buttons from the user's home configuration. */
+    private fun actionButtons(actions: List<String>): String = buildString {
+        for (id in actions) {
+            val label = HomeConfig.ACTION_LABELS[id] ?: id
+            append("<button class=\"action\" type=\"button\" data-action=\"$id\">${esc(label)}</button>")
+        }
+    }
 
     private const val SCRIPT = """
 <script>
@@ -65,13 +93,20 @@ object HomePage {
       }
     } catch (e) {}
   }
-  document.querySelectorAll("[data-bang]").forEach(function (btn) {
-    btn.addEventListener("click", function () { call("openUrl", btn.getAttribute("data-bang")); });
+  function searchInput() { return document.getElementById("search-input"); }
+  document.querySelectorAll("[data-bangkw]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var input = searchInput();
+      if (!input) return;
+      input.value = "!" + btn.getAttribute("data-bangkw") + " ";
+      input.focus();
+      try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {}
+    });
   });
   var form = document.getElementById("search-form");
   if (form) form.addEventListener("submit", function (event) {
     event.preventDefault();
-    var input = document.getElementById("search-input");
+    var input = searchInput();
     var value = (input && input.value || "").trim();
     if (value) call("openInput", value);
   });
@@ -101,6 +136,81 @@ object HomePage {
         btn.appendChild(h);
         btn.addEventListener("click", function () { call("openUrl", item.url); });
         grid.appendChild(btn);
+      });
+    }
+  }
+  // Notes pinboard widget (normal home only).
+  function renderNotes() {
+    var list = document.getElementById("notes-list");
+    if (!list) return;
+    var items = [];
+    try { items = JSON.parse(bridge() && bridge().notes ? bridge().notes() : "[]") || []; }
+    catch (e) { items = []; }
+    list.innerHTML = "";
+    if (!items.length) {
+      list.innerHTML = '<div class="empty">No notes yet. Jot something down above.</div>';
+      return;
+    }
+    items.slice(0, 6).forEach(function (item) {
+      var row = document.createElement("div");
+      row.className = "note-row";
+      var text = document.createElement("span");
+      text.className = "note-text";
+      text.textContent = item.text || "";
+      var del = document.createElement("button");
+      del.className = "note-del";
+      del.type = "button";
+      del.textContent = "\u2715";
+      del.setAttribute("aria-label", "Delete note");
+      del.addEventListener("click", function () {
+        call("deleteNote", item.id);
+        setTimeout(renderNotes, 120);
+      });
+      row.appendChild(text);
+      row.appendChild(del);
+      if (item.url) {
+        row.addEventListener("click", function () { call("openUrl", item.url); });
+      }
+      list.appendChild(row);
+    });
+  }
+  window.__gloamRefreshNotes = renderNotes;
+  var notesForm = document.getElementById("notes-form");
+  if (notesForm) {
+    notesForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var input = document.getElementById("notes-input");
+      var value = (input && input.value || "").trim();
+      if (!value) return;
+      call("addNote", value);
+      input.value = "";
+      setTimeout(renderNotes, 120);
+    });
+    renderNotes();
+  }
+  // Reading-list preview widget (normal home only).
+  var readingList = document.getElementById("reading-list");
+  if (readingList) {
+    var saved = [];
+    try { saved = JSON.parse(bridge() && bridge().reading ? bridge().reading() : "[]") || []; }
+    catch (e) { saved = []; }
+    if (!saved.length) {
+      readingList.innerHTML = '<div class="empty">Nothing saved for later yet. Use Save for later from the menu on any article.</div>';
+    } else {
+      saved.forEach(function (item) {
+        var btn = document.createElement("button");
+        btn.className = "bookmark";
+        btn.type = "button";
+        var t = document.createElement("span");
+        t.className = "title";
+        t.textContent = item.title || item.url || "";
+        var h = document.createElement("span");
+        h.className = "host";
+        h.textContent = (item.wordCount || 0) + " words \u00B7 saved offline";
+        btn.appendChild(t);
+        btn.appendChild(h);
+        btn.addEventListener("click", function () { call("openReading", item.id); });
+        readingList.appendChild(btn);
       });
     }
   }
@@ -251,6 +361,55 @@ object HomePage {
   .conv-grid { grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr); gap: 6px; }
   .conv-swap { width: 34px; height: 38px; }
 }
+"""
+
+    /** v1.4 widget styles: notes pinboard, reading preview, sun strip. */
+    private const val FEATURE_CSS = """
+.notes-form { display: flex; gap: 8px; margin-bottom: 11px; }
+.notes-form input {
+  flex: 1 1 auto; min-width: 0; border: 1px solid var(--line-strong); border-radius: 13px;
+  background: linear-gradient(180deg, var(--elevated-high), var(--elevated));
+  color: var(--text); padding: 10px 12px; font-size: 13.5px; font-family: var(--body); font-weight: 500;
+}
+.notes-form input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(91,168,255,.16); }
+.notes-form button {
+  flex: 0 0 auto; border: 0; border-radius: 11px; background: var(--accent); color: var(--accent-ink);
+  font-weight: 800; font-size: 12px; padding: 10px 13px; min-height: 40px;
+}
+.note-row {
+  display: flex; align-items: center; gap: 9px; border: 1px solid var(--line);
+  background: rgba(7,10,15,.3); border-radius: 12px; padding: 9px 11px; margin-bottom: 7px; min-width: 0;
+}
+.note-row:active { border-color: var(--accent); }
+.note-text {
+  flex: 1 1 auto; min-width: 0; color: var(--text); font-size: 12.5px; line-height: 1.45;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  white-space: pre-line; overflow-wrap: anywhere;
+}
+.note-del {
+  flex: 0 0 auto; width: 26px; height: 26px; display: grid; place-items: center;
+  border: 1px solid var(--line); border-radius: 999px; background: transparent;
+  color: var(--dim); font-size: 11px; line-height: 1; padding: 0;
+}
+.note-del:active { border-color: #FF5C7A; color: #FF5C7A; }
+.sun-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 3px; scrollbar-width: none; }
+.sun-strip::-webkit-scrollbar { display: none; }
+.sun-cell {
+  flex: 1 0 auto; min-width: 86px; text-align: center; border: 1px solid var(--line);
+  border-radius: 14px; padding: 11px 9px; background: rgba(7,10,15,.3);
+}
+.sun-cell .sun-label {
+  display: block; font-family: var(--mono); font-size: 9px; font-weight: 700;
+  letter-spacing: .13em; text-transform: uppercase; color: var(--dim); margin-bottom: 5px;
+}
+.sun-cell .sun-time {
+  display: block; font-family: var(--mono); font-size: 15px; font-weight: 700;
+  color: var(--text); letter-spacing: -.01em;
+}
+.sun-cell.dawn .sun-time { color: var(--warning); }
+.sun-cell.noon .sun-time { color: var(--accent); }
+.sun-cell.dusk .sun-time { color: var(--accent2); }
+.sun-city { margin-top: 9px; font-size: 10.5px; color: var(--dim); font-family: var(--mono); }
 """
 
     private const val WIDGET_JS = """
@@ -550,10 +709,19 @@ footer {
 }
 """
 
-    private fun normalHtml(engineName: String, shieldsOn: Boolean, version: String): String {
+    private fun normalHtml(
+        engineName: String,
+        shieldsOn: Boolean,
+        version: String,
+        home: HomeConfig,
+        bangs: List<Bang>,
+        sun: SunTimes?,
+        sunCity: String
+    ): String {
         val engine = esc(engineName)
         val shieldLabel = if (shieldsOn) "Shields on" else "Shields paused"
-        return buildString(18_000) {
+        val visibleWidgets = home.widgets.filter { it !in home.hidden }
+        return buildString(22_000) {
             append("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
             append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n")
             append("<meta name=\"color-scheme\" content=\"dark\">\n")
@@ -565,6 +733,7 @@ body { background: radial-gradient(120% 55% at 12% 0%, rgba(124,92,255,.20), tra
 .grid { background-image: linear-gradient(rgba(91,168,255,.065) 1px, transparent 1px), linear-gradient(90deg, rgba(91,168,255,.065) 1px, transparent 1px); }
 """.trimIndent())
             append(WIDGET_CSS)
+            append(FEATURE_CSS)
             append("\n</style>\n</head>\n<body>\n<div class=\"grid\"></div>\n<main>\n")
             append("<header class=\"topbar\">\n")
             append("  <div class=\"brand\"><span class=\"brand-mark\">gloam</span><span class=\"tagline\">The quiet browser. Built for architecture.</span></div>\n")
@@ -579,44 +748,17 @@ body { background: radial-gradient(120% 55% at 12% 0%, rgba(124,92,255,.20), tra
             append("  <input id=\"search-input\" placeholder=\"Search or enter address\" aria-label=\"Search or enter address\" enterkeyhint=\"go\">\n")
             append("  <button type=\"submit\">Search</button>\n")
             append("</form>\n")
-            append("<div class=\"bangs\">\n  $BANGS\n</div>\n")
-            append("<div class=\"actions\">\n")
-            append("  <button class=\"action\" type=\"button\" data-action=\"bookmarks\">Bookmarks</button>\n")
-            append("  <button class=\"action\" type=\"button\" data-action=\"history\">History</button>\n")
-            append("  <button class=\"action\" type=\"button\" data-action=\"import\">Import data</button>\n")
-            append("  <button class=\"action\" type=\"button\" data-action=\"sync\">Sync with Windows</button>\n")
-            append("  <button class=\"action\" type=\"button\" data-action=\"settings\">Settings</button>\n")
-            append("</div>\n")
-            append("<div class=\"section-head tools-head\"><div class=\"head-stack\"><span class=\"eyebrow\">Tools</span><h2>Quick utility</h2></div><span class=\"pill\">On-device &middot; works offline</span></div>\n")
-            append("<div class=\"tools\">\n")
-            append("  <section class=\"widget calc\" aria-label=\"Calculator\">\n")
-            append("    <header class=\"widget-head\">\n")
-            append("      <span class=\"widget-icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"5\" y=\"2.8\" width=\"14\" height=\"18.4\" rx=\"3\"/><path d=\"M8.5 7h7\"/><path d=\"M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01M8.5 15h.01M12 15h.01M15.5 15h.01M8.5 18.2h.01M12 18.2h.01M15.5 18.2h.01\"/></svg></span>\n")
-            append("      <div class=\"widget-titles\"><span class=\"widget-kicker\">Calculator</span><span class=\"widget-sub\">Instant arithmetic &middot; keyboard ready</span></div>\n")
-            append("      <span class=\"widget-badge\">01</span>\n")
-            append("    </header>\n")
-            append("    <div class=\"calc-screen\"><span class=\"screen-label\">Expression</span><div class=\"calc-display\" id=\"calc-display\">0</div></div>\n")
-            append("    <div class=\"calc-grid\" id=\"calc-grid\"></div>\n")
-            append("  </section>\n")
-            append("  <section class=\"widget conv\" aria-label=\"Unit converter\">\n")
-            append("    <header class=\"widget-head\">\n")
-            append("      <span class=\"widget-icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 8h14\"/><path d=\"M14.5 4.5 18 8l-3.5 3.5\"/><path d=\"M20 16H6\"/><path d=\"M9.5 12.5 6 16l3.5 3.5\"/></svg></span>\n")
-            append("      <div class=\"widget-titles\"><span class=\"widget-kicker\">Unit converter</span><span class=\"widget-sub\">Length, area, mass, volume, speed, temperature</span></div>\n")
-            append("      <span class=\"widget-badge\">02</span>\n")
-            append("    </header>\n")
-            append("    <div class=\"conv-cats\" id=\"conv-cats\" role=\"tablist\" aria-label=\"Conversion category\"></div>\n")
-            append("    <input id=\"conv-cat\" type=\"hidden\" value=\"Length\">\n")
-            append("    <div class=\"conv-field conv-value-field\"><label for=\"conv-value\">Value</label><input id=\"conv-value\" type=\"number\" inputmode=\"decimal\" step=\"any\" value=\"1\" autocomplete=\"off\"></div>\n")
-            append("    <div class=\"conv-grid\">\n")
-            append("      <div class=\"conv-field\"><label for=\"conv-from\">From</label><div class=\"select-wrap\"><select id=\"conv-from\"></select></div></div>\n")
-            append("      <button class=\"conv-swap\" id=\"conv-swap\" type=\"button\" aria-label=\"Swap units\" title=\"Swap units\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M7 4 3.5 7.5 7 11\"/><path d=\"M3.5 7.5h13\"/><path d=\"M17 13l3.5 3.5L17 20\"/><path d=\"M20.5 16.5h-13\"/></svg></button>\n")
-            append("      <div class=\"conv-field\"><label for=\"conv-to\">To</label><div class=\"select-wrap\"><select id=\"conv-to\"></select></div></div>\n")
-            append("    </div>\n")
-            append("    <div class=\"conv-result-card\"><div class=\"conv-result-top\"><span class=\"screen-label\">Result</span><span class=\"conv-result-unit\" id=\"conv-result-unit\"></span></div><input id=\"conv-result\" class=\"conv-result\" readonly aria-label=\"Converted result\"><div class=\"conv-formula\" id=\"conv-formula\"></div></div>\n")
-            append("  </section>\n")
-            append("</div>\n")
-            append("<div class=\"section-head\"><h2>Bookmarks</h2><span class=\"pill\">$shieldLabel</span></div>\n")
-            append("<div class=\"bookmarks\" id=\"bookmarks\"></div>\n")
+            append("<div class=\"bangs\">\n  ${bangChips(bangs)}\n</div>\n")
+            append("<div class=\"actions\">\n  ${actionButtons(home.actions)}\n</div>\n")
+            for (id in visibleWidgets) {
+                when (id) {
+                    HomeConfig.W_NOTES -> append(notesSection())
+                    HomeConfig.W_TOOLS -> append(toolsSection())
+                    HomeConfig.W_READING -> append(readingSection())
+                    HomeConfig.W_SUN -> if (sun != null) append(sunSection(sun, sunCity))
+                    HomeConfig.W_BOOKMARKS -> append(bookmarksSection(shieldLabel))
+                }
+            }
             append("<footer>\n")
             append("  <span>Developed by Ayush Gupta · © 2026 Ayush Gupta</span>\n")
             append("  <span>Gloam v${esc(version)} · The quiet browser. Built for architecture.</span>\n")
@@ -627,7 +769,78 @@ body { background: radial-gradient(120% 55% at 12% 0%, rgba(124,92,255,.20), tra
         }
     }
 
-    private fun privateHtml(engineName: String, version: String): String {
+    /** Notes pinboard widget (quick notes synced with Windows). */
+    private fun notesSection(): String = buildString {
+        append("<div class=\"section-head\"><h2>Notes</h2><span class=\"pill\">Pinboard &middot; syncs with Windows</span></div>\n")
+        append("<section class=\"widget\" aria-label=\"Notes pinboard\">\n")
+        append("  <form class=\"notes-form\" id=\"notes-form\" autocomplete=\"off\">\n")
+        append("    <input id=\"notes-input\" placeholder=\"Jot something down…\" aria-label=\"New note\" enterkeyhint=\"done\">\n")
+        append("    <button type=\"submit\">Add</button>\n")
+        append("  </form>\n")
+        append("  <div id=\"notes-list\"></div>\n")
+        append("</section>\n")
+    }
+
+    /** Calculator + unit converter tools widget (unchanged markup). */
+    private fun toolsSection(): String = buildString {
+        append("<div class=\"section-head tools-head\"><div class=\"head-stack\"><span class=\"eyebrow\">Tools</span><h2>Quick utility</h2></div><span class=\"pill\">On-device &middot; works offline</span></div>\n")
+        append("<div class=\"tools\">\n")
+        append("  <section class=\"widget calc\" aria-label=\"Calculator\">\n")
+        append("    <header class=\"widget-head\">\n")
+        append("      <span class=\"widget-icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"5\" y=\"2.8\" width=\"14\" height=\"18.4\" rx=\"3\"/><path d=\"M8.5 7h7\"/><path d=\"M8.5 11.5h.01M12 11.5h.01M15.5 11.5h.01M8.5 15h.01M12 15h.01M15.5 15h.01M8.5 18.2h.01M12 18.2h.01M15.5 18.2h.01\"/></svg></span>\n")
+        append("      <div class=\"widget-titles\"><span class=\"widget-kicker\">Calculator</span><span class=\"widget-sub\">Instant arithmetic &middot; keyboard ready</span></div>\n")
+        append("      <span class=\"widget-badge\">01</span>\n")
+        append("    </header>\n")
+        append("    <div class=\"calc-screen\"><span class=\"screen-label\">Expression</span><div class=\"calc-display\" id=\"calc-display\">0</div></div>\n")
+        append("    <div class=\"calc-grid\" id=\"calc-grid\"></div>\n")
+        append("  </section>\n")
+        append("  <section class=\"widget conv\" aria-label=\"Unit converter\">\n")
+        append("    <header class=\"widget-head\">\n")
+        append("      <span class=\"widget-icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 8h14\"/><path d=\"M14.5 4.5 18 8l-3.5 3.5\"/><path d=\"M20 16H6\"/><path d=\"M9.5 12.5 6 16l3.5 3.5\"/></svg></span>\n")
+        append("      <div class=\"widget-titles\"><span class=\"widget-kicker\">Unit converter</span><span class=\"widget-sub\">Length, area, mass, volume, speed, temperature</span></div>\n")
+        append("      <span class=\"widget-badge\">02</span>\n")
+        append("    </header>\n")
+        append("    <div class=\"conv-cats\" id=\"conv-cats\" role=\"tablist\" aria-label=\"Conversion category\"></div>\n")
+        append("    <input id=\"conv-cat\" type=\"hidden\" value=\"Length\">\n")
+        append("    <div class=\"conv-field conv-value-field\"><label for=\"conv-value\">Value</label><input id=\"conv-value\" type=\"number\" inputmode=\"decimal\" step=\"any\" value=\"1\" autocomplete=\"off\"></div>\n")
+        append("    <div class=\"conv-grid\">\n")
+        append("      <div class=\"conv-field\"><label for=\"conv-from\">From</label><div class=\"select-wrap\"><select id=\"conv-from\"></select></div></div>\n")
+        append("      <button class=\"conv-swap\" id=\"conv-swap\" type=\"button\" aria-label=\"Swap units\" title=\"Swap units\"><svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M7 4 3.5 7.5 7 11\"/><path d=\"M3.5 7.5h13\"/><path d=\"M17 13l3.5 3.5L17 20\"/><path d=\"M20.5 16.5h-13\"/></svg></button>\n")
+        append("      <div class=\"conv-field\"><label for=\"conv-to\">To</label><div class=\"select-wrap\"><select id=\"conv-to\"></select></div></div>\n")
+        append("    </div>\n")
+        append("    <div class=\"conv-result-card\"><div class=\"conv-result-top\"><span class=\"screen-label\">Result</span><span class=\"conv-result-unit\" id=\"conv-result-unit\"></span></div><input id=\"conv-result\" class=\"conv-result\" readonly aria-label=\"Converted result\"><div class=\"conv-formula\" id=\"conv-formula\"></div></div>\n")
+        append("  </section>\n")
+        append("</div>\n")
+    }
+
+    /** Reading-list preview widget (saved-for-later articles). */
+    private fun readingSection(): String = buildString {
+        append("<div class=\"section-head\"><h2>Reading list</h2><span class=\"pill\">Saved offline</span></div>\n")
+        append("<div class=\"bookmarks\" id=\"reading-list\"></div>\n")
+    }
+
+    /** Offline sun & blue-hour strip computed from latitude/longitude. */
+    private fun sunSection(sun: SunTimes, city: String): String = buildString {
+        append("<div class=\"section-head\"><h2>Sun &amp; blue hour</h2><span class=\"pill\">Computed offline</span></div>\n")
+        append("<section class=\"widget\" aria-label=\"Sun and blue hour\">\n")
+        append("  <div class=\"sun-strip\">\n")
+        append("    <div class=\"sun-cell dawn\"><span class=\"sun-label\">Blue dawn</span><span class=\"sun-time\">${SunCalc.formatMinutes(sun.civilDawn)}</span></div>\n")
+        append("    <div class=\"sun-cell\"><span class=\"sun-label\">Sunrise</span><span class=\"sun-time\">${SunCalc.formatMinutes(sun.sunrise)}</span></div>\n")
+        append("    <div class=\"sun-cell noon\"><span class=\"sun-label\">Noon</span><span class=\"sun-time\">${SunCalc.formatMinutes(sun.solarNoon)}</span></div>\n")
+        append("    <div class=\"sun-cell\"><span class=\"sun-label\">Sunset</span><span class=\"sun-time\">${SunCalc.formatMinutes(sun.sunset)}</span></div>\n")
+        append("    <div class=\"sun-cell dusk\"><span class=\"sun-label\">Blue dusk</span><span class=\"sun-time\">${SunCalc.formatMinutes(sun.civilDusk)}</span></div>\n")
+        append("  </div>\n")
+        append("  <div class=\"sun-city\">${esc(city)} · no network, no sensors — pure astronomy on this device</div>\n")
+        append("</section>\n")
+    }
+
+    /** Bookmarks grid with the Shields status pill. */
+    private fun bookmarksSection(shieldLabel: String): String = buildString {
+        append("<div class=\"section-head\"><h2>Bookmarks</h2><span class=\"pill\">$shieldLabel</span></div>\n")
+        append("<div class=\"bookmarks\" id=\"bookmarks\"></div>\n")
+    }
+
+    private fun privateHtml(engineName: String, version: String, bangs: List<Bang>): String {
         val engine = esc(engineName)
         return buildString(16_000) {
             append("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
@@ -698,7 +911,7 @@ footer { border-top-color: color-mix(in srgb, var(--private) 26%, var(--line)); 
             append("  <input id=\"search-input\" placeholder=\"Search privately or enter address\" aria-label=\"Search privately or enter address\" enterkeyhint=\"go\">\n")
             append("  <button type=\"submit\">Search privately</button>\n")
             append("</form>\n")
-            append("<div class=\"bangs\">\n  $BANGS\n</div>\n")
+            append("<div class=\"bangs\">\n  ${bangChips(bangs)}\n</div>\n")
             append("<section class=\"cards\" aria-label=\"Private window details\">\n")
             append("  <article class=\"card\"><h2>Not in history</h2><p>Private window visits are never recorded and never appear in history.</p></article>\n")
             append("  <article class=\"card\"><h2>Never synced</h2><p>Bookmarks and history sync with Windows skips private windows entirely — they are never recorded or synced.</p></article>\n")

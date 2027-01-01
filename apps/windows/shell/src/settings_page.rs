@@ -132,7 +132,19 @@ pub fn settings_page(config: &PageConfig) -> String {
       <button type="button" data-search-tab="current">Continue in this tab</button>
       <button type="button" data-search-tab="new">Open in a new tab</button>
     </div>
-    <div class="hint">Architecture bangs such as <code>!archdaily brutalism</code> follow this option too.</div>
+    <div class="hint">Architecture bangs such as <code>!archdaily brutalism</code>, <code>!sketchup</code>, <code>!revit</code> and <code>!autocad</code> follow this option too.</div>
+  </div>
+  <div class="block">
+    <div class="row-title">Custom bangs</div>
+    <div class="row-desc">Add your own <code>!keyword</code> shortcuts. Use <code>{q}</code> (or <code>%s</code>) where the query goes, for example <code>https://example.com/search?q={q}</code>. Custom bangs appear as chips on the start page and work in the omnibox immediately.</div>
+    <div class="bang-list" id="custom-bangs"></div>
+    <div class="bang-form">
+      <input class="field narrow" id="bang-keyword" maxlength="32" placeholder="!keyword" spellcheck="false" aria-label="Bang keyword">
+      <input class="field" id="bang-label" maxlength="40" placeholder="Label (optional)" spellcheck="false" aria-label="Bang label">
+      <input class="field wide" id="bang-search" maxlength="600" placeholder="https://example.com/search?q={q}" spellcheck="false" aria-label="Bang search URL">
+      <button class="btn primary" id="bang-add" type="button">Add bang</button>
+    </div>
+    <div class="hint" id="bang-hint">0 custom bangs</div>
   </div>
 </section>
 
@@ -142,6 +154,7 @@ pub fn settings_page(config: &PageConfig) -> String {
     out.push_str(r##"<section class="panel" id="widgets" data-section="widgets">
   <div class="panel-head"><div class="eyebrow">New tab</div><h2>Widgets &amp; note</h2><p>Pick what appears on the start page. Changes apply to every open start-page tab immediately.</p></div>
   <div class="widget-toggles" id="widget-toggles"></div>
+  <div class="hint">Phone notes is a read-only pinboard of quick notes synced from your paired Android phone (Device sync).</div>
   <div class="row">
     <div><div class="row-title">24-hour clock</div><div class="row-desc">Use a 24-hour clock in the local time widget instead of AM/PM.</div></div>
     <button class="switch" type="button" role="switch" aria-label="24-hour clock" data-toggle="clock24h"></button>
@@ -222,9 +235,9 @@ pub fn settings_page(config: &PageConfig) -> String {
 
     // ---------------------------------------------------------------- Sync
     out.push_str(r##"<section class="panel" id="sync" data-section="sync">
-  <div class="panel-head"><div class="eyebrow">Device sync</div><h2>Android → Windows sync</h2><p>Pair your Android phone once with a one-time code, then bookmarks and browsing history stay in step over your local Wi-Fi. No account, no cloud relay and no telemetry.</p></div>
+  <div class="panel-head"><div class="eyebrow">Device sync</div><h2>Android → Windows sync</h2><p>Pair your Android phone once with a one-time code, then bookmarks, browsing history, quick notes and an opt-in encrypted vault envelope stay in step over your local Wi-Fi. No account, no cloud relay and no telemetry.</p></div>
   <div class="row">
-    <div><div class="row-title">Local sync server</div><div class="row-desc">Lets the Gloam Android app pair and sync bookmarks and history. Off by default. A paired device authenticates with its own private token, so you never re-enter the pairing code on later syncs.</div></div>
+    <div><div class="row-title">Local sync server</div><div class="row-desc">Lets the Gloam Android app pair and sync bookmarks, history, notes (shown read-only on the start page) and the encrypted vault envelope. Off by default. A paired device authenticates with its own private token, so you never re-enter the pairing code on later syncs.</div></div>
     <button class="switch" type="button" role="switch" aria-label="Local sync server" id="sync-toggle"></button>
   </div>
   <div class="sync-grid">
@@ -255,9 +268,24 @@ pub fn settings_page(config: &PageConfig) -> String {
     <div class="field-row"><button class="btn danger" id="sync-forget" type="button">Forget all paired devices</button></div>
   </div>
   <div class="block">
+    <div class="row-title">Notes &amp; encrypted vault</div>
+    <div class="row-desc">The phone owns its quick notes, so each sync replaces this PC's copy (deletions on the phone propagate) and the newest ones appear on the new-tab page. Vault sync is opt-in on the phone: Windows stores the encrypted envelope unchanged and echoes it back so the phone can unlock it, but Windows can never read it.</div>
+    <div class="sync-extra-grid">
+      <div class="sync-card">
+        <div class="sync-label">Phone notes</div>
+        <div class="sync-value" id="sync-notes-status">None synced</div>
+      </div>
+      <div class="sync-card">
+        <div class="sync-label">Encrypted vault</div>
+        <div class="sync-value" id="sync-vault-status">Not received</div>
+      </div>
+    </div>
+    <div class="hint">The vault envelope is opaque AES-256-GCM data encrypted on the phone with the paired device token. It is never displayed, parsed or decrypted on Windows.</div>
+  </div>
+  <div class="block">
     <div class="row-title">Sync activity</div>
     <div class="row-desc" id="sync-last">No device has synced yet.</div>
-    <div class="hint">Bookmarks and history merge both ways without deleting existing local items. Private tabs are never synced. Each pairing code works once and is consumed at pairing; a paired phone keeps syncing with its device token until you forget it here.</div>
+    <div class="hint">Bookmarks and history merge both ways without deleting existing local items. Notes are phone-authoritative and private tabs are never synced. Each pairing code works once and is consumed at pairing; a paired phone keeps syncing with its device token until you forget it here.</div>
   </div>
 </section>
 

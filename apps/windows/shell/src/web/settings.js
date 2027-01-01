@@ -165,6 +165,7 @@
     ["clock", "Clock"],
     ["shields", "Shields"],
     ["note", "Project note"],
+    ["phoneNotes", "Phone notes"],
     ["engine", "Search engine"],
     ["calc", "Calculator"],
     ["convert", "Unit converter"],
@@ -227,6 +228,63 @@
       });
     });
   }
+
+  // ------------------------------------------------------------ custom bangs
+  function renderCustomBangs() {
+    const list = $("custom-bangs");
+    const hint = $("bang-hint");
+    const bangs = Array.isArray(S.customBangs) ? S.customBangs : [];
+    if (hint) hint.textContent = bangs.length + " custom bang" + (bangs.length === 1 ? "" : "s");
+    if (!list) return;
+    if (!bangs.length) {
+      list.innerHTML = '<div class="sync-empty">No custom bangs yet. Built-in bangs like !archdaily, !sketchup, !revit and !autocad work out of the box.</div>';
+      return;
+    }
+    list.innerHTML = bangs.map(function (b) {
+      return '<div class="bang-row"><code class="bang-key">!' + esc(b.keyword) + "</code>" +
+        '<span class="bang-info"><strong>' + esc(b.label || b.keyword) + '</strong><span class="hint">' + esc(b.search) + "</span></span>" +
+        '<button class="btn ghost" type="button" data-remove-bang="' + esc(b.keyword) + '">Remove</button></div>';
+    }).join("");
+  }
+
+  function addCustomBang() {
+    const keywordEl = $("bang-keyword");
+    const labelEl = $("bang-label");
+    const searchEl = $("bang-search");
+    const keyword = String(keywordEl && keywordEl.value || "").trim().replace(/^!+/, "").toLowerCase();
+    const label = String(labelEl && labelEl.value || "").trim();
+    const search = String(searchEl && searchEl.value || "").trim().replace(/%s/g, "{q}");
+    if (!keyword) { toast("Enter a bang keyword like eigen"); return; }
+    if (!/^[a-z0-9_-]+$/.test(keyword)) { toast("Keywords use letters, digits, - and _ only"); return; }
+    if (!/^https?:\/\//i.test(search) || search.indexOf("{q}") === -1) {
+      toast("Enter an http(s) URL containing {q} or %s");
+      return;
+    }
+    post({ action: "add-custom-bang", keyword: keyword, label: label, search: search });
+    if (keywordEl) keywordEl.value = "";
+    if (labelEl) labelEl.value = "";
+    if (searchEl) searchEl.value = "";
+    toast("Custom bang saved");
+  }
+
+  const bangAdd = $("bang-add");
+  if (bangAdd) bangAdd.addEventListener("click", addCustomBang);
+  ["bang-keyword", "bang-label", "bang-search"].forEach(function (id) {
+    const input = $(id);
+    if (input) input.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") { event.preventDefault(); addCustomBang(); }
+    });
+  });
+  const customBangs = $("custom-bangs");
+  if (customBangs) customBangs.addEventListener("click", function (event) {
+    const btn = event.target.closest("[data-remove-bang]");
+    if (!btn) return;
+    const keyword = btn.dataset.removeBang;
+    S.customBangs = (Array.isArray(S.customBangs) ? S.customBangs : []).filter(function (b) { return b.keyword !== keyword; });
+    post({ action: "remove-custom-bang", keyword: keyword });
+    renderCustomBangs();
+    toast("Custom bang removed");
+  });
 
   // ------------------------------------------------------------------- inputs
   function countFilterRules(text) {
@@ -446,14 +504,30 @@
     const forget = $("sync-forget");
     if (forget) forget.disabled = !pairedList.length;
 
+    const notes = Array.isArray(S.syncNotes) ? S.syncNotes : [];
+    const notesStatus = $("sync-notes-status");
+    if (notesStatus) {
+      notesStatus.textContent = notes.length
+        ? notes.length + (notes.length === 1 ? " note" : " notes") + " synced"
+        : "None synced";
+      notesStatus.classList.toggle("ok", notes.length > 0);
+    }
+    const vaultStatus = $("sync-vault-status");
+    if (vaultStatus) {
+      vaultStatus.textContent = sync.vaultStored ? "Stored (opaque)" : "Not received";
+      vaultStatus.classList.toggle("ok", !!sync.vaultStored);
+    }
+
     const last = $("sync-last");
     if (last) {
       if (sync.lastAt) {
         const b = Number(sync.lastBookmarks) || 0;
         const h = Number(sync.lastHistory) || 0;
+        const n = Number(sync.lastNotes) || 0;
         last.textContent = "Last sync from " + (sync.lastDevice || "Android device") + " · " + fmtSyncTime(sync.lastAt) +
           " · added " + b + " bookmark" + (b === 1 ? "" : "s") +
-          " and " + h + " history " + (h === 1 ? "entry" : "entries") + ".";
+          " and " + h + " history " + (h === 1 ? "entry" : "entries") +
+          (n ? " · updated " + n + " note" + (n === 1 ? "" : "s") : "") + ".";
       } else {
         last.textContent = "No device has synced yet.";
       }
@@ -659,7 +733,7 @@
 
   // ------------------------------------------------------------------ updates
   function nextVersionHint() {
-    const c = (S.version || "1.3.2").split(".").map(function (n) { return parseInt(n, 10) || 0; });
+    const c = (S.version || "1.4.0").split(".").map(function (n) { return parseInt(n, 10) || 0; });
     return c[0] + "." + (c[1] + 1) + ".0";
   }
 
@@ -894,6 +968,7 @@
     renderToggles();
     renderWidgetToggles();
     renderEngines();
+    renderCustomBangs();
     renderInputs();
     renderStats();
     renderHistory();

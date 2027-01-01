@@ -17,6 +17,11 @@ import java.util.concurrent.TimeUnit
  *  - `GET  /api/v1/snapshot` — pull bookmarks + history (device-token auth).
  *  - `POST /api/v1/sync`     — push bookmarks + history, get merged snapshot.
  *
+ * Protocol v2 adds two opt-in payloads on top of v1 (v1 peers simply ignore
+ * them): `notes` (the quick-note pinboard, merged newer-wins) and `vaultBlob`
+ * (an opaque AES-256-GCM envelope Windows stores and echoes but can never
+ * read). Private browsing data is never part of either payload.
+ *
  * Auth header: `X-Gloam-Device-Token: <32-char token>`. The endpoint is plain
  * HTTP on the local network; only the host:port the user paired with is ever
  * contacted. No account, no cloud, no telemetry.
@@ -25,7 +30,7 @@ import java.util.concurrent.TimeUnit
  */
 object SyncClient {
 
-    const val PROTOCOL = 1
+    const val PROTOCOL = 2
 
     class SyncException(val code: String, message: String) : Exception(message)
 
@@ -45,7 +50,9 @@ object SyncClient {
     data class SnapshotResult(
         val deviceName: String,
         val bookmarks: List<Pair<String, String>>,
-        val history: List<Triple<String, String, Long>>
+        val history: List<Triple<String, String, Long>>,
+        val notes: List<NoteItem> = emptyList(),
+        val vaultBlob: String = ""
     )
 
     data class SyncResult(
@@ -55,7 +62,9 @@ object SyncClient {
         val addedBookmarks: Int,
         val addedHistory: Int,
         val bookmarks: List<Pair<String, String>>,
-        val history: List<Triple<String, String, Long>>
+        val history: List<Triple<String, String, Long>>,
+        val notes: List<NoteItem> = emptyList(),
+        val vaultBlob: String = ""
     )
 
     // ------------------------------------------------------------------- ping
@@ -97,7 +106,9 @@ object SyncClient {
         return SnapshotResult(
             deviceName = json.optString("deviceName"),
             bookmarks = parseBookmarks(json.optJSONArray("bookmarks")),
-            history = parseHistory(json.optJSONArray("history"))
+            history = parseHistory(json.optJSONArray("history")),
+            notes = parseNotes(json.optJSONArray("notes")),
+            vaultBlob = json.optString("vaultBlob")
         )
     }
 
@@ -114,7 +125,9 @@ object SyncClient {
         deviceId: String,
         deviceName: String,
         bookmarks: List<Pair<String, String>>,
-        history: List<Triple<String, String, Long>>
+        history: List<Triple<String, String, Long>>,
+        notes: List<NoteItem> = emptyList(),
+        vaultBlob: String? = null
     ): SyncResult {
         val bmArray = JSONArray()
         for ((title, url) in bookmarks) {
@@ -124,6 +137,8 @@ object SyncClient {
         for ((url, title, at) in history) {
             hArray.put(JSONObject().put("url", url).put("title", title).put("visitedAt", at))
         }
+        val noteArray = JSONArray()
+        for (n in notes) noteArray.put(n.toJson())
         val body = JSONObject()
             .put("protocol", PROTOCOL)
             .put("deviceId", deviceId)
@@ -131,6 +146,8 @@ object SyncClient {
             .put("sentAt", System.currentTimeMillis() / 1000)
             .put("bookmarks", bmArray)
             .put("history", hArray)
+            .put("notes", noteArray)
+        if (!vaultBlob.isNullOrBlank()) body.put("vaultBlob", vaultBlob)
         val json = request("POST", host, port, "/api/v1/sync", body.toString(), token)
         val received = json.optJSONObject("received")
         val added = json.optJSONObject("added")
@@ -141,7 +158,9 @@ object SyncClient {
             addedBookmarks = added?.optInt("bookmarks", 0) ?: 0,
             addedHistory = added?.optInt("history", 0) ?: 0,
             bookmarks = parseBookmarks(json.optJSONArray("bookmarks")),
-            history = parseHistory(json.optJSONArray("history"))
+            history = parseHistory(json.optJSONArray("history")),
+            notes = parseNotes(json.optJSONArray("notes")),
+            vaultBlob = json.optString("vaultBlob")
         )
     }
 
@@ -165,7 +184,7 @@ object SyncClient {
             doOutput = body != null
             useCaches = false
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "Gloam-Android/1.3.2")
+            setRequestProperty("User-Agent", "Gloam-Android/1.4.0")
             if (token != null) setRequestProperty("X-Gloam-Device-Token", token)
             if (body != null) {
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -220,6 +239,17 @@ object SyncClient {
             val o = arr.optJSONObject(i) ?: continue
             val url = o.optString("url")
             if (url.isNotBlank()) out.add(Triple(url, o.optString("title"), o.optLong("visitedAt")))
+        }
+        return out
+    }
+
+    private fun parseNotes(arr: JSONArray?): List<NoteItem> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<NoteItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val note = NoteItem.fromJson(o)
+            if (note.id.isNotEmpty() && note.text.isNotEmpty()) out.add(note)
         }
         return out
     }

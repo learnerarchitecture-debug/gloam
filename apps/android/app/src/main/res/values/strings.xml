@@ -3,7 +3,7 @@
     <string name="app_name">Gloam</string>
     <string name="tagline">The quiet browser. Built for architecture.</string>
     <string name="credit">Developed by Ayush Gupta</string>
-    <string name="status">v1.2 · WINDOWS SYNC READY</string>
+    <string name="status">v1.4 · READER · NOTES · WORKSPACES · VAULT SYNC</string>
 
     <!-- Browser -->
     <string name="omnibox_hint">Search or enter address</string>
@@ -176,6 +176,52 @@
     <string name="download_started">Downloading…</string>
     <string name="download_complete">Download complete</string>
     <string name="download_failed">Download failed</string>
+
+    <!-- v1.4 features -->
+    <string name="settings_features">Features</string>
+    <string name="shields_zapper">Hide an element on this site</string>
+    <string name="shields_custom_rules">Custom filters…</string>
+    <string name="reading_list">Reading list</string>
+    <string name="reading_save">Save for later</string>
+    <string name="reading_empty">Nothing saved for later yet. Open an article, then choose Save for later from the menu — or Save offline from reader mode.</string>
+    <string name="reading_note">Saved articles keep their text on this device and open fully offline, even without a connection.</string>
+    <string name="workspaces">Workspaces</string>
+    <string name="workspaces_sub">Named sets of tabs — open them like start pages</string>
+    <string name="workspaces_empty">No workspaces yet. Save the tabs you use together (studio, thesis, client work) as one named set.</string>
+    <string name="workspaces_save_current">Save current tabs as workspace</string>
+    <string name="workspaces_note">Workspaces replace the open web tabs when you open one. Panels and the home screen are never saved.</string>
+    <string name="notes">Notes</string>
+    <string name="notes_sub">A quick pinboard that syncs with Gloam on Windows</string>
+    <string name="notes_add">Add note</string>
+    <string name="notes_empty">No notes yet. Jot something down — links, addresses, quick thoughts.</string>
+    <string name="notes_sync_note">Notes sync with your paired Windows PC over the local network when you tap Sync. Private pages are never attached to notes.</string>
+    <string name="site_permissions">Site permissions</string>
+    <string name="site_permissions_sub">JavaScript, images, cookies, pop-ups and location per site</string>
+    <string name="media_title">Media on this page</string>
+    <string name="media_none">No downloadable media found on this page.</string>
+    <string name="session_history">Session history</string>
+    <string name="session_history_sub">This session only — kept in memory, never saved or synced</string>
+    <string name="home_customize">Home screen</string>
+    <string name="home_customize_sub">Reorder, hide and reconfigure the new-tab widgets</string>
+    <string name="toolbar_title">Bottom toolbar</string>
+    <string name="toolbar_sub">Choose what the four buttons do</string>
+    <string name="bangs_title">Search bangs</string>
+    <string name="bangs_sub">Type !keyword query in the address bar or home search</string>
+    <string name="bangs_add">Add custom bang</string>
+    <string name="private_download_title">Private download</string>
+    <string name="private_download_confirm">Download anyway</string>
+    <string name="private_download_note">Private downloads use the system downloader and are never listed in Gloam\'s download manager or history.</string>
+    <string name="downloads_active_note">Downloads continue in the background while Gloam is open. Pause any of them and resume later.</string>
+    <string name="sync_vault_title">Sync an encrypted vault copy</string>
+    <string name="sync_vault_desc">Sends an AES-256-GCM envelope of your saved logins and details over the paired local link. Gloam on Windows stores it sealed — it can never read it.</string>
+    <string name="gesture_pull_focus">Pull down to focus address bar</string>
+    <string name="gesture_pull_focus_desc">A pull at the top of the page jumps to the omnibox instead of reloading.</string>
+    <string name="gesture_swipe_tabs">Swipe between tabs</string>
+    <string name="gesture_swipe_tabs_desc">Horizontal swipes in the middle of the page switch tabs; edge swipes still go back and forward.</string>
+    <string name="download_sort">Sort downloads into folders</string>
+    <string name="download_sort_desc">Files land in Download/Gloam/&lt;Category&gt; instead of a single folder.</string>
+    <string name="private_secure">Block screenshots of private windows</string>
+    <string name="private_secure_desc">Blanks the screen in Recents and blocks screenshots while a private window is open.</string>
 
     <string name="settings_homepage">Homepage</string>
     <string name="settings_homepage_hint">Homepage (optional)</string>

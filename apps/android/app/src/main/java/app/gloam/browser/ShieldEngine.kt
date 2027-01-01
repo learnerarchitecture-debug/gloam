@@ -43,6 +43,9 @@ class ShieldEngine internal constructor(
     private val specificByDomain: Map<String, List<SpecificCosmetic>>,
     private val hostExceptionSelectors: Map<String, Set<String>>,
     private val genericExceptionSelectors: Set<String>,
+    private val scriptletRules: ScriptletRules,
+    private val removeParams: List<RemoveParamRule>,
+    private val removeParamExceptions: List<RemoveParamRule>,
     val ruleCount: Int
 ) {
 
@@ -191,6 +194,89 @@ class ShieldEngine internal constructor(
         appendSelectors(sb, selectors)
     }
 
+    // ------------------------------------------------------------ scriptlets
+
+    /** Domain-scoped `##+js(...)` scriptlet invocations for a document URL. */
+    fun scriptlets(rawUrl: String): List<ScriptletCall> {
+        if (scriptletRules.isEmpty) return emptyList()
+        val parts = parseHttpUrl(rawUrl) ?: return emptyList()
+        return try {
+            scriptletRules.callsFor(parts.host)
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    // ----------------------------------------------------------- removeparam
+
+    /**
+     * Apply built-in tracking cleanup plus domain/URL-scoped `$removeparam`
+     * rules. Returns the original string when nothing was removed.
+     */
+    fun cleanUrlWith(rawUrl: String): String {
+        val cleaned = cleanUrl(rawUrl)
+        if (removeParams.isEmpty()) return cleaned
+        val parts = parseHttpUrl(cleaned) ?: return cleaned
+        val hashIdx = cleaned.indexOf('#')
+        val beforeHash = if (hashIdx >= 0) cleaned.substring(0, hashIdx) else cleaned
+        val fragment = if (hashIdx >= 0) cleaned.substring(hashIdx) else ""
+        val qIdx = beforeHash.indexOf('?')
+        if (qIdx < 0) return cleaned
+        val base = beforeHash.substring(0, qIdx)
+        val query = beforeHash.substring(qIdx + 1)
+        if (query.isEmpty()) return cleaned
+        val info = RequestInfo(parts.url, parts.host, parts.hostEnd, parts.host, false, TYPE_DOCUMENT)
+        var active: ArrayList<RemoveParamRule>? = null
+        for (rule in removeParams) {
+            if (!optionsMatch(rule.options, info)) continue
+            if (!rule.matcher.matches(info)) continue
+            if (active == null) active = ArrayList()
+            active.add(rule)
+        }
+        val rules = active ?: return cleaned
+        for (rule in removeParamExceptions) {
+            if (optionsMatch(rule.options, info) && rule.matcher.matches(info)) return cleaned
+        }
+        val kept = ArrayList<String>(4)
+        var changed = false
+        val regexCache = HashMap<String, Boolean>()
+        for (part in query.split('&')) {
+            if (part.isEmpty()) {
+                changed = true
+                continue
+            }
+            val rawKey = part.substringBefore('=')
+            val key = decodeQueryKey(rawKey).lowercase(Locale.ROOT)
+            var remove = false
+            for (rule in rules) {
+                if (!removeParamMatches(rule.spec, key, regexCache)) continue
+                remove = true
+                break
+            }
+            if (remove) changed = true else kept.add(part)
+        }
+        if (!changed) return cleaned
+        val rebuilt = if (kept.isEmpty()) base else base + "?" + kept.joinToString("&")
+        return rebuilt + fragment
+    }
+
+    private fun removeParamMatches(
+        spec: RemoveParamSpec,
+        key: String,
+        regexCache: MutableMap<String, Boolean>
+    ): Boolean {
+        if (spec.regex != null) {
+            return try {
+                spec.regex.matcher(key).find()
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        val p = spec.param
+        if (p == null) return true
+        return if (spec.negated) key != p else key == p
+    }
+
     // ---------------------------------------------------------------- utils
 
     fun hostOf(url: String): String = parseHttpUrl(url)?.host ?: ""
@@ -258,7 +344,7 @@ class ShieldEngine internal constructor(
         fun empty(): ShieldEngine = ShieldEngine(
             EMPTY_COLLECTION, EMPTY_COLLECTION, EMPTY_COLLECTION, EMPTY_COLLECTION,
             EMPTY_COLLECTION, emptyList(), emptyList(), emptyList(), "", emptyMap(),
-            emptyMap(), emptySet(), 0
+            emptyMap(), emptySet(), ScriptletRules.EMPTY, emptyList(), emptyList(), 0
         )
 
         /** Build an engine from the bundled filter list texts. */
@@ -567,6 +653,18 @@ internal class RequestInfo(
     val typeMask: Int
 )
 
+internal class RemoveParamSpec(
+    val param: String?,
+    val negated: Boolean = false,
+    val regex: Pattern? = null
+)
+
+internal class RemoveParamRule(
+    val matcher: CompiledMatcher,
+    val options: RuleOptions,
+    val spec: RemoveParamSpec
+)
+
 internal class RuleOptions(
     val typeMask: Int = ShieldEngine.ALL_TYPES,
     val thirdPartyOnly: Boolean = false,
@@ -576,8 +674,90 @@ internal class RuleOptions(
     val explicitDocument: Boolean = false,
     val elemHide: Boolean = false,
     val genericHide: Boolean = false,
-    val specificHide: Boolean = false
+    val specificHide: Boolean = false,
+    val removeParam: RemoveParamSpec? = null
 )
+
+// --------------------------------------------------------------- scriptlets
+
+data class ScriptletCall(val name: String, val args: List<String>)
+
+internal class ScriptletEntry(
+    val call: ScriptletCall,
+    val positives: Array<String>,
+    val negatives: Array<String>
+) {
+    fun matches(host: String): Boolean {
+        for (n in negatives) if (hostMatchesDomain(host, n)) return false
+        if (positives.isEmpty()) return true
+        for (p in positives) if (hostMatchesDomain(host, p)) return true
+        return false
+    }
+}
+
+internal class ScriptletRules(
+    private val generic: List<ScriptletEntry>,
+    private val byDomain: Map<String, List<ScriptletEntry>>,
+    private val genericExceptions: List<ScriptletCall>,
+    private val exceptionsByDomain: Map<String, List<ScriptletCall>>
+) {
+    val isEmpty: Boolean = generic.isEmpty() && byDomain.isEmpty()
+
+    fun callsFor(host: String): List<ScriptletCall> {
+        if (isEmpty) return emptyList()
+        val out = ArrayList<ScriptletCall>()
+        val seen = HashSet<String>()
+        fun addEntry(entry: ScriptletEntry) {
+            if (!entry.matches(host)) return
+            val key = callKey(entry.call)
+            if (key in seen) return
+            seen.add(key)
+            out.add(entry.call)
+        }
+        for (entry in generic) addEntry(entry)
+        if (byDomain.isNotEmpty() && host.isNotEmpty()) {
+            var h = host
+            while (h.isNotEmpty()) {
+                val list = byDomain[h]
+                if (list != null) for (entry in list) addEntry(entry)
+                val dot = h.indexOf('.')
+                if (dot < 0) break
+                h = h.substring(dot + 1)
+            }
+        }
+        if (out.isEmpty()) return emptyList()
+        val exceptions = ArrayList<ScriptletCall>()
+        exceptions.addAll(genericExceptions)
+        if (exceptionsByDomain.isNotEmpty() && host.isNotEmpty()) {
+            var h = host
+            while (h.isNotEmpty()) {
+                val list = exceptionsByDomain[h]
+                if (list != null) exceptions.addAll(list)
+                val dot = h.indexOf('.')
+                if (dot < 0) break
+                h = h.substring(dot + 1)
+            }
+        }
+        if (exceptions.isEmpty()) return out.take(MAX_CALLS)
+        val filtered = out.filter { call -> exceptions.none { matchesException(it, call) } }
+        return filtered.take(MAX_CALLS)
+    }
+
+    private fun matchesException(exception: ScriptletCall, call: ScriptletCall): Boolean {
+        if (exception.name.isEmpty()) return true
+        if (!exception.name.equals(call.name, ignoreCase = true)) return false
+        if (exception.args.isEmpty()) return true
+        return exception.args == call.args
+    }
+
+    private fun callKey(call: ScriptletCall): String =
+        call.name.lowercase(Locale.ROOT) + "\u0000" + call.args.joinToString("\u0001")
+
+    companion object {
+        private const val MAX_CALLS = 48
+        val EMPTY = ScriptletRules(emptyList(), emptyMap(), emptyList(), emptyMap())
+    }
+}
 
 internal class DomainConstraint(
     val positive: Array<String>,
@@ -863,6 +1043,10 @@ internal class EngineBuilder {
     private val hostExceptionSelectors = HashMap<String, MutableSet<String>>()
     private val negativeOnlyCosmetic = ArrayList<NegativeOnlyCosmetic>()
     private val cosmeticExceptions = ArrayList<CosmeticExceptionRule>()
+    private val scriptletEntries = ArrayList<ScriptletEntry>()
+    private val scriptletExceptionEntries = ArrayList<ScriptletEntry>()
+    private val removeParamRules = ArrayList<RemoveParamRule>()
+    private val removeParamExceptionRules = ArrayList<RemoveParamRule>()
 
     private val optionCache = HashMap<String, RuleOptions?>()
     private val domainCache = HashMap<String, DomainConstraint?>()
@@ -892,9 +1076,84 @@ internal class EngineBuilder {
         parseNetworkLine(line)
     }
 
+    private fun parseScriptlet(domainPart: String, body: String, isException: Boolean) {
+        val call = parseScriptletCall(body) ?: return
+        if (isException && call.name.isEmpty()) {
+            // Domain-wide `#@#+js()` exception.
+        } else if (!isException && call.name.isEmpty()) return
+        val positives = ArrayList<String>()
+        val negatives = ArrayList<String>()
+        if (domainPart.isNotEmpty()) parseCosmeticDomains(domainPart, positives, negatives)
+        val entry = ScriptletEntry(call, positives.toTypedArray(), negatives.toTypedArray())
+        if (isException) scriptletExceptionEntries.add(entry) else scriptletEntries.add(entry)
+    }
+
+    private fun parseScriptletCall(body: String): ScriptletCall? {
+        if (!body.startsWith("+js(")) return null
+        var inner = body.substring(4)
+        if (inner.endsWith(")")) inner = inner.dropLast(1)
+        val rawArgs = splitScriptletArgs(inner)
+        if (rawArgs.isEmpty()) {
+            // `+js()` as an exception call is valid and matches everything.
+            return ScriptletCall("", emptyList())
+        }
+        var name = rawArgs[0].trim().lowercase(Locale.ROOT)
+        if (name.endsWith(".js")) name = name.dropLast(3)
+        if (name.isEmpty()) return null
+        val args = ArrayList<String>()
+        for (i in 1 until rawArgs.size) {
+            if (args.size >= 8) break
+            args.add(cleanScriptletArg(rawArgs[i]))
+        }
+        return ScriptletCall(name, args)
+    }
+
+    private fun splitScriptletArgs(inner: String): List<String> {
+        val out = ArrayList<String>()
+        val cur = StringBuilder()
+        var i = 0
+        while (i < inner.length) {
+            val c = inner[i]
+            if (c == '\\' && i + 1 < inner.length) {
+                val next = inner[i + 1]
+                if (next == ',' || next == '\\') {
+                    cur.append(next)
+                    i += 2
+                    continue
+                }
+            }
+            if (c == ',') {
+                out.add(cur.toString())
+                cur.setLength(0)
+            } else {
+                cur.append(c)
+            }
+            i++
+        }
+        out.add(cur.toString())
+        if (out.size == 1 && out[0].trim().isEmpty()) return emptyList()
+        return out
+    }
+
+    private fun cleanScriptletArg(raw: String): String {
+        var a = raw.trim()
+        if (a.length >= 2) {
+            val first = a[0]
+            val last = a[a.length - 1]
+            if ((first == '\'' && last == '\'') || (first == '"' && last == '"')) {
+                a = a.substring(1, a.length - 1)
+            }
+        }
+        return a.take(400)
+    }
+
     private fun parseCosmetic(rawDomains: String, marker: String, body: String) {
         if (body.isEmpty()) return
         val domainPart = rawDomains.trim()
+        if ((marker == "##" || marker == "#@#") && body.startsWith("+js(")) {
+            parseScriptlet(domainPart, body, marker == "#@#")
+            return
+        }
         if (marker == "##") {
             if (body.startsWith("+js(") || body.startsWith("^")) return
             if (domainPart.isEmpty()) {
@@ -973,7 +1232,9 @@ internal class EngineBuilder {
                 }
             }
         } else {
-            val di = rule.lastIndexOf('$')
+            // Options start at the first `$` for non-regex patterns; regex
+            // option values (e.g. $removeparam=/^ref_$/) may contain `$`.
+            val di = rule.indexOf('$')
             if (di > 0) {
                 patternStr = rule.substring(0, di)
                 optStr = rule.substring(di + 1)
@@ -984,6 +1245,14 @@ internal class EngineBuilder {
         }
         if (patternStr.isEmpty()) return
         val opts = parseOptions(optStr) ?: return
+        val removeSpec = opts.removeParam
+        if (removeSpec != null) {
+            val matcher = compileMatcher(patternStr) ?: return
+            val rule = RemoveParamRule(matcher, opts, removeSpec)
+            if (isException) removeParamExceptionRules.add(rule) else removeParamRules.add(rule)
+            ruleCount++
+            return
+        }
         val hasCosmeticFlag = opts.elemHide || opts.genericHide || opts.specificHide
         if (!isException && hasCosmeticFlag) return
         if (isException && hasCosmeticFlag) {
@@ -1034,6 +1303,7 @@ internal class EngineBuilder {
         var elemHide = false
         var genericHide = false
         var specificHide = false
+        var removeParam: RemoveParamSpec? = null
 
         for (rawToken in optStr.split(',')) {
             var token = rawToken.trim()
@@ -1149,10 +1419,29 @@ internal class EngineBuilder {
                 "specifichide", "shide" -> {
                     if (!neg) specificHide = true
                 }
+                "removeparam" -> {
+                    if (neg) return null
+                    val v = value.trim()
+                    removeParam = when {
+                        v.isEmpty() -> RemoveParamSpec(null)
+                        v.startsWith("~") && v.length > 1 ->
+                            RemoveParamSpec(v.substring(1).lowercase(Locale.ROOT), true)
+                        v.length > 2 && v.startsWith("/") && v.endsWith("/") -> {
+                            try {
+                                RemoveParamSpec(null, false, Pattern.compile(
+                                    v.substring(1, v.length - 1), Pattern.CASE_INSENSITIVE
+                                ))
+                            } catch (_: PatternSyntaxException) {
+                                return null
+                            }
+                        }
+                        else -> RemoveParamSpec(v.lowercase(Locale.ROOT))
+                    }
+                }
                 // Unsupported modifiers are skipped (the whole rule is ignored)
                 // rather than applied with broader meaning than intended, so
                 // they can never cause false blocks of legitimate resources.
-                "removeparam", "csp", "replace", "rewrite", "urlskip", "uritransform",
+                "csp", "replace", "rewrite", "urlskip", "uritransform",
                 "permissions", "cookie", "header", "redirect", "redirect-rule",
                 "denyallow", "method", "to", "strict1p", "strict3p", "ipaddress",
                 "webrtc", "empty", "mp4", "noop", "nooptext", "noopjs", "noopgif",
@@ -1180,7 +1469,8 @@ internal class EngineBuilder {
             explicitDocument = explicitDocument,
             elemHide = elemHide,
             genericHide = genericHide,
-            specificHide = specificHide
+            specificHide = specificHide,
+            removeParam = removeParam
         )
     }
 
@@ -1276,6 +1566,33 @@ internal class EngineBuilder {
         val hostExceptions = HashMap<String, Set<String>>(hostExceptionSelectors.size)
         for ((domain, set) in hostExceptionSelectors) hostExceptions[domain] = set
 
+        val genericScriptlets = ArrayList<ScriptletEntry>()
+        val scriptletsByDomain = HashMap<String, MutableList<ScriptletEntry>>()
+        for (entry in scriptletEntries) {
+            if (entry.positives.isEmpty()) {
+                genericScriptlets.add(entry)
+            } else {
+                for (d in entry.positives) scriptletsByDomain.getOrPut(d) { ArrayList() }.add(entry)
+            }
+        }
+        val genericScriptletExceptions = ArrayList<ScriptletCall>()
+        val scriptletExceptionsByDomain = HashMap<String, MutableList<ScriptletCall>>()
+        for (entry in scriptletExceptionEntries) {
+            if (entry.positives.isEmpty()) {
+                genericScriptletExceptions.add(entry.call)
+            } else {
+                for (d in entry.positives) {
+                    scriptletExceptionsByDomain.getOrPut(d) { ArrayList() }.add(entry.call)
+                }
+            }
+        }
+        val scriptletRules = if (scriptletEntries.isEmpty()) ScriptletRules.EMPTY else ScriptletRules(
+            genericScriptlets,
+            scriptletsByDomain,
+            genericScriptletExceptions,
+            scriptletExceptionsByDomain
+        )
+
         return ShieldEngine(
             blocks = blocks.build(),
             importantBlocks = importantBlocks.build(),
@@ -1289,10 +1606,16 @@ internal class EngineBuilder {
             specificByDomain = specificMap,
             hostExceptionSelectors = hostExceptions,
             genericExceptionSelectors = genericExceptions,
+            scriptletRules = scriptletRules,
+            removeParams = removeParamRules,
+            removeParamExceptions = removeParamExceptionRules,
             ruleCount = ruleCount +
                 filteredGeneric.size +
                 specificByDomain.values.sumOf { it.size } +
-                negativeOnlyCosmetic.size
+                negativeOnlyCosmetic.size +
+                scriptletEntries.size +
+                removeParamRules.size +
+                removeParamExceptionRules.size
         )
     }
 

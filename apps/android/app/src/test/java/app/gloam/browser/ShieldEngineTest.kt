@@ -153,6 +153,62 @@ class ShieldEngineTest {
     }
 
     @Test
+    fun scriptletsParseResolveAndHonourExceptions() {
+        val e = engine(
+            "example.com##+js(set, foo.bar, true)",
+            "##+js(aopr, ads)",
+            "example.com#@#+js(set, foo.bar, true)",
+            "other.test##+js(nowoif)",
+            "list.test##+js(acs, document.createElement, ad)"
+        )
+        val example = e.scriptlets("https://example.com/page")
+        assertFalse(example.any { it.name == "set" })
+        assertTrue(example.any { it.name == "aopr" && it.args == listOf("ads") })
+        val other = e.scriptlets("https://other.test/")
+        assertTrue(other.any { it.name == "nowoif" })
+        assertTrue(other.any { it.name == "aopr" })
+        val acs = e.scriptlets("https://list.test/").first { it.name == "acs" }
+        assertEquals(listOf("document.createElement", "ad"), acs.args)
+        // Subdomains inherit, unrelated sites only get generic scriptlets.
+        assertTrue(e.scriptlets("https://sub.list.test/").any { it.name == "acs" })
+        assertFalse(e.scriptlets("https://unrelated.test/").any { it.name == "acs" || it.name == "nowoif" })
+        assertTrue(e.scriptlets("https://unrelated.test/").any { it.name == "aopr" })
+        // +js lines must never leak into the cosmetic CSS.
+        assertFalse(e.cosmeticCss("https://example.com/").contains("+js"))
+    }
+
+    @Test
+    fun removeParamAppliesPerDomainWithExceptions() {
+        val e = engine(
+            "||example.com^\$removeparam=ref_id",
+            "||track.test^\$removeparam=/^ref_/",
+            "||wild.test^\$removeparam",
+            "@@||example.com/keep^\$removeparam=ref_id"
+        )
+        assertEquals(
+            "https://example.com/p?a=1",
+            e.cleanUrlWith("https://example.com/p?a=1&ref_id=x")
+        )
+        assertEquals(
+            "https://other.test/p?a=1&ref_id=x",
+            e.cleanUrlWith("https://other.test/p?a=1&ref_id=x")
+        )
+        assertEquals(
+            "https://example.com/keep?a=1&ref_id=x",
+            e.cleanUrlWith("https://example.com/keep?a=1&ref_id=x")
+        )
+        assertEquals("https://track.test/p?ok=1", e.cleanUrlWith("https://track.test/p?ok=1&ref_a=2&ref_b=3"))
+        assertEquals("https://track.test/p?refx=1", e.cleanUrlWith("https://track.test/p?refx=1"))
+        assertEquals("https://wild.test/p", e.cleanUrlWith("https://wild.test/p?a=1&b=2"))
+        assertEquals("https://wild.test/p", e.cleanUrlWith("https://wild.test/p"))
+        // Hard-coded tracking cleanup still runs alongside $removeparam.
+        assertEquals(
+            "https://example.com/p?keep=1",
+            e.cleanUrlWith("https://example.com/p?utm_campaign=c&keep=1&utm_source=s")
+        )
+    }
+
+    @Test
     fun regexRulesAndHostWildcardsWork() {
         val e = engine(
             "/banner\\d+\\.js/\$script",

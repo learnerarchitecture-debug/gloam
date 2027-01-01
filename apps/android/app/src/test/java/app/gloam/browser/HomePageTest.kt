@@ -8,7 +8,7 @@ class HomePageTest {
 
     @Test
     fun normalHomeContainsRedesignedBlueHourTools() {
-        val html = HomePage.html(false, "Google", true, "1.3.2")
+        val html = HomePage.html(false, "Google", true, "1.4.0")
         assertTrue(html.contains("@font-face"))
         assertTrue(html.contains("https://gloam.local/fonts/sora.ttf"))
         assertTrue(html.contains("https://gloam.local/fonts/inter.ttf"))
@@ -28,7 +28,7 @@ class HomePageTest {
 
     @Test
     fun privateHomeKeepsPrivatePaletteAndFonts() {
-        val html = HomePage.html(true, "Google", true, "1.3.2")
+        val html = HomePage.html(true, "Google", true, "1.4.0")
         assertTrue(html.contains("--bg:#0A0C1A"))
         assertTrue(html.contains("@font-face"))
         assertTrue(html.contains("Private window"))

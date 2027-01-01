@@ -131,6 +131,22 @@ code { font-family: "Cascadia Mono", "Consolas", monospace; font-size: 12px; col
 .sync-address { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: all; }
 .sync-address-row .btn { flex: none; padding: 5px 9px; font-size: 11.5px; }
 .sync-empty { color: var(--muted, #7D8A99); font-size: 12.5px; line-height: 1.5; padding: 2px 0; }
+.sync-extra-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; padding: 4px 0 2px; }
+
+/* Custom bangs */
+.bang-list { display: flex; flex-direction: column; gap: 6px; }
+.bang-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  border: 1px solid var(--line, #243041); background: var(--panel, #151F2C);
+  border-radius: 11px; padding: 8px 10px; min-width: 0;
+}
+.bang-key { color: var(--blueprint, #5BA8FF); font-weight: 700; white-space: nowrap; }
+.bang-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bang-info .hint { overflow-wrap: anywhere; }
+.bang-form { display: grid; grid-template-columns: 150px minmax(140px, 1fr) minmax(200px, 1.6fr) auto; gap: 8px; align-items: center; margin-top: 4px; }
+.bang-form .field { min-width: 0; }
+.bang-form .field.wide { grid-column: auto; }
+@media (max-width: 760px) { .bang-form { grid-template-columns: 1fr 1fr; } }
 
 /* History */
 .history-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }

@@ -20,12 +20,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Ayush Gupta"
             VALUE "FileDescription", "Gloam - The quiet browser. Built for architecture."
-            VALUE "FileVersion", "1.3.2.0"
+            VALUE "FileVersion", "1.4.0.0"
             VALUE "InternalName", "Gloam"
             VALUE "LegalCopyright", "© 2026 Ayush Gupta"
             VALUE "OriginalFilename", "Gloam.exe"
             VALUE "ProductName", "Gloam"
-            VALUE "ProductVersion", "1.3.2"
+            VALUE "ProductVersion", "1.4.0"
             VALUE "Comments", "Developed by Ayush Gupta"
         END
     END

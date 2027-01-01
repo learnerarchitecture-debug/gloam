@@ -29,8 +29,8 @@ android {
         applicationId = "app.gloam.browser"
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.3.2"
+        versionCode = 8
+        versionName = "1.4.0"
 
         // Engine integration (Chromium fork / engine adapter) lands in a later
         // milestone; abiFilters will be added with the native core (UniFFI).
@@ -86,4 +86,7 @@ dependencies {
     implementation("androidx.core:core:1.13.1")
     implementation("androidx.webkit:webkit:1.17.1")
     testImplementation("junit:junit:4.13.2")
+    // Real org.json for pure-JVM tests: Android's android.jar stubs throw on
+    // every call, while app code uses org.json on-device.
+    testImplementation("org.json:json:20240303")
 }

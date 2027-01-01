@@ -292,6 +292,79 @@ class Vault private constructor(context: Context) {
         addedLogins.size to addedProfiles.size
     }
 
+    // ---------------------------------------------------------------- sync
+
+    /**
+     * Portable plaintext JSON of the vault ({@code logins} + {@code profiles}).
+     * Only ever handed to [VaultCrypto.encrypt] for the opt-in paired sync —
+     * never written to disk, logged or shown.
+     */
+    fun exportJson(): String = synchronized(lock) {
+        ensureLoaded()
+        val root = JSONObject()
+        val loginArr = JSONArray()
+        for (l in logins) {
+            loginArr.put(
+                JSONObject()
+                    .put("url", l.url)
+                    .put("username", l.username)
+                    .put("password", l.password)
+                    .put("title", l.title)
+            )
+        }
+        val profileArr = JSONArray()
+        for (p in profiles) {
+            profileArr.put(
+                JSONObject()
+                    .put("name", p.name).put("email", p.email).put("phone", p.phone)
+                    .put("address", p.address).put("city", p.city).put("state", p.state)
+                    .put("zip", p.zip).put("country", p.country).put("company", p.company)
+            )
+        }
+        root.put("logins", loginArr).put("profiles", profileArr)
+        root.toString()
+    }
+
+    /**
+     * Additively merge a decoded vault envelope from the paired sync: logins
+     * match on (url, username), profiles on their name/email/phone signature.
+     * Returns (addedLogins, addedProfiles).
+     */
+    fun mergeJson(json: String): Pair<Int, Int> {
+        val incoming = runCatching {
+            val root = JSONObject(json)
+            val newLogins = ArrayList<Login>()
+            val loginArr = root.optJSONArray("logins") ?: JSONArray()
+            for (i in 0 until loginArr.length()) {
+                val o = loginArr.optJSONObject(i) ?: continue
+                val url = o.optString("url").trim()
+                val password = o.optString("password")
+                if (url.isNotBlank() && password.isNotBlank()) {
+                    newLogins.add(Login(url, o.optString("username"), password, o.optString("title")))
+                }
+            }
+            val newProfiles = ArrayList<Profile>()
+            val profileArr = root.optJSONArray("profiles") ?: JSONArray()
+            for (i in 0 until profileArr.length()) {
+                val o = profileArr.optJSONObject(i) ?: continue
+                val p = Profile(
+                    name = o.optString("name"),
+                    email = o.optString("email"),
+                    phone = o.optString("phone"),
+                    address = o.optString("address"),
+                    city = o.optString("city"),
+                    state = o.optString("state"),
+                    zip = o.optString("zip"),
+                    country = o.optString("country"),
+                    company = o.optString("company")
+                )
+                if (!p.isEmpty()) newProfiles.add(p)
+            }
+            newLogins to newProfiles
+        }.getOrNull() ?: return 0 to 0
+        return importAll(incoming.first, incoming.second)
+    }
+
     private fun normalizeLogin(login: Login): Login? {
         var url = login.url.trim()
         if (url.isEmpty() || login.password.isBlank()) return null

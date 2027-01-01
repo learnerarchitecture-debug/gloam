@@ -169,8 +169,64 @@ fn bang_search(bang: &str) -> Option<(&'static str, &'static str)> {
             "https://duckduckgo.com/?q=site%3Aup.codes+",
             "https://up.codes/",
         ),
+        "sketchup" | "su" => (
+            "https://help.sketchup.com/en/search?search=",
+            "https://help.sketchup.com/en",
+        ),
+        "revit" => (
+            "https://help.autodesk.com/view/RVT/2024/ENU/?query=",
+            "https://help.autodesk.com/view/RVT/2024/ENU/",
+        ),
+        "autocad" | "acad" => (
+            "https://help.autodesk.com/view/ACD/2024/ENU/?query=",
+            "https://help.autodesk.com/view/ACD/2024/ENU/",
+        ),
         _ => return None,
     })
+}
+
+/// Resolve a `!bang` or `!bang query` input against the built-in bangs and a
+/// list of user-defined bangs. Custom entries are `(keyword, template, home)`
+/// where the template is an HTTP(S) URL containing `{q}` (or `%s`).
+pub fn resolve_known_bang(
+    input: &str,
+    customs: &[(String, String, String)],
+) -> Option<String> {
+    let text = input.trim();
+    let rest = text.strip_prefix('!')?;
+    let mut split = rest.splitn(2, char::is_whitespace);
+    let bang = split.next().unwrap_or("").to_ascii_lowercase();
+    if bang.is_empty() {
+        return None;
+    }
+    let query = split.next().unwrap_or("").trim();
+    if let Some((prefix, home)) = bang_search(&bang) {
+        if query.is_empty() {
+            return Some(home.to_string());
+        }
+        return Some(format!("{prefix}{}", encode_query(query)));
+    }
+    for (keyword, template, home) in customs {
+        if !keyword.eq_ignore_ascii_case(&bang) {
+            continue;
+        }
+        let template = template.trim().replace("%s", "{q}");
+        let lower = template.to_ascii_lowercase();
+        if !(lower.starts_with("http://") || lower.starts_with("https://"))
+            || !template.contains("{q}")
+        {
+            continue;
+        }
+        if query.is_empty() {
+            let home = home.trim();
+            if home.starts_with("http://") || home.starts_with("https://") {
+                return Some(home.to_string());
+            }
+            return Some(template.replace("{q}", ""));
+        }
+        return Some(template.replace("{q}", &encode_query(query)));
+    }
+    None
 }
 
 fn looks_like_domain(text: &str) -> bool {
@@ -231,21 +287,26 @@ pub fn resolve_input(input: &str, engine: &str) -> String {
 /// to `false`, URLs are returned exactly as typed (scheme added for bare
 /// domains / local hosts).
 pub fn resolve_input_opts(input: &str, engine: &str, clean: bool) -> String {
+    resolve_input_with_bangs(input, engine, clean, &[])
+}
+
+/// Like [`resolve_input_opts`], also resolving user-defined `!keyword` bangs.
+/// Built-in bangs win over custom entries with the same keyword.
+pub fn resolve_input_with_bangs(
+    input: &str,
+    engine: &str,
+    clean: bool,
+    customs: &[(String, String, String)],
+) -> String {
     let text = input.trim();
     if text.is_empty() {
         return String::new();
     }
 
-    // 1. Bangs, e.g. `!archdaily brutalism` or `!g rust async`
-    if let Some(rest) = text.strip_prefix('!') {
-        let mut split = rest.splitn(2, char::is_whitespace);
-        let bang = split.next().unwrap_or("").to_ascii_lowercase();
-        let query = split.next().unwrap_or("").trim();
-        if let Some((prefix, home)) = bang_search(&bang) {
-            if query.is_empty() {
-                return home.to_string();
-            }
-            return format!("{prefix}{}", encode_query(query));
+    // 1. Bangs, e.g. `!archdaily brutalism`, `!g rust async` or a custom bang.
+    if text.starts_with('!') {
+        if let Some(url) = resolve_known_bang(text, customs) {
+            return url;
         }
         // Unknown bang: fall through and search the whole text.
     }
@@ -428,6 +489,59 @@ mod tests {
         assert_eq!(resolve_input("!codes egress width", ""), "https://duckduckgo.com/?q=site%3Aup.codes+egress+width");
         // Unknown bang falls back to a normal web search.
         assert!(resolve_input("!nope something", "").starts_with("https://www.google.com/search?q="));
+    }
+
+    #[test]
+    fn reference_bangs_for_sketchup_revit_and_autocad() {
+        assert_eq!(
+            resolve_input("!sketchup components", ""),
+            "https://help.sketchup.com/en/search?search=components"
+        );
+        assert_eq!(resolve_input("!su", ""), "https://help.sketchup.com/en");
+        assert_eq!(
+            resolve_input("!revit schedules", ""),
+            "https://help.autodesk.com/view/RVT/2024/ENU/?query=schedules"
+        );
+        assert_eq!(
+            resolve_input("!autocad lisp", ""),
+            "https://help.autodesk.com/view/ACD/2024/ENU/?query=lisp"
+        );
+        assert_eq!(
+            resolve_input("!acad", ""),
+            "https://help.autodesk.com/view/ACD/2024/ENU/"
+        );
+    }
+
+    #[test]
+    fn custom_bangs_resolve_with_query_and_home() {
+        let customs = vec![(
+            "eigen".to_string(),
+            "https://example.com/search?q={q}".to_string(),
+            "https://example.com/".to_string(),
+        )];
+        assert_eq!(
+            resolve_input_with_bangs("!eigen mass timber", "", true, &customs),
+            "https://example.com/search?q=mass+timber"
+        );
+        assert_eq!(
+            resolve_input_with_bangs("!EIGEN", "", true, &customs),
+            "https://example.com/"
+        );
+        // Built-in bangs still win and unknown bangs fall back to search.
+        assert_eq!(
+            resolve_input_with_bangs("!g glulam", "", true, &customs),
+            "https://www.google.com/search?q=glulam"
+        );
+        assert!(resolve_input_with_bangs("!unknown x", "", true, &customs)
+            .starts_with("https://www.google.com/search?q="));
+        // Invalid custom templates are ignored.
+        let bad = vec![(
+            "bad".to_string(),
+            "javascript:alert(1)".to_string(),
+            String::new(),
+        )];
+        assert!(resolve_input_with_bangs("!bad x", "", true, &bad)
+            .starts_with("https://www.google.com/search?q="));
     }
 
     #[test]

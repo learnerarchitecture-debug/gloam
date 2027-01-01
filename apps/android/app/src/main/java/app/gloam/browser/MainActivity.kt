@@ -1,20 +1,26 @@
 package app.gloam.browser
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Message
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.KeyEvent
@@ -26,6 +32,8 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -41,6 +49,8 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
@@ -67,8 +77,14 @@ open class MainActivity : Activity() {
 
     private lateinit var prefs: Prefs
     private lateinit var store: BrowserStore
+    private lateinit var featureStore: FeatureStore
     private val vault: Vault by lazy { Vault.get(this) }
+    private val downloads: GloamDownloads by lazy { GloamDownloads.get(this) }
     private val versionNameValue: String by lazy { currentVersionName() }
+
+    // Pending in-app update install (see installApk/onResume).
+    private var pendingInstallFile: File? = null
+    private var awaitingInstallPermission = false
 
     private lateinit var root: FrameLayout
     private lateinit var chromeRoot: View
@@ -127,6 +143,29 @@ open class MainActivity : Activity() {
     private lateinit var findInput: EditText
     private lateinit var findCount: TextView
 
+    // Reader mode (v1.4): the extracted article JSON per tab + text-to-speech.
+    private val tabArticles = HashMap<Int, String>()
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var speaking = false
+
+    // In-memory private session history — never persisted, never synced.
+    private val sessionHistory = ArrayList<Pair<String, String>>()
+
+    // Geolocation prompt held open while the runtime permission dialog shows.
+    private var pendingGeoOrigin: String? = null
+    private var pendingGeoCallback: GeolocationPermissions.Callback? = null
+
+    // Keeps the downloads panel fresh while anything is still downloading.
+    private val downloadsRefresh = object : Runnable {
+        override fun run() {
+            if (!downloads.hasActive()) return
+            val tab = activeTab() ?: return
+            if (tab.isPanel && tab.url == "gloam://downloads") refreshActivePanel()
+            snackHandler.postDelayed(this, 900)
+        }
+    }
+
     /**
      * A browser tab. [view] is the view actually shown in the content area — a
      * [WebView] for ordinary web tabs, or a native panel container for panel
@@ -160,8 +199,15 @@ open class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         prefs = Prefs.get(this)
         store = BrowserStore.get(this)
+        featureStore = FeatureStore.get(this)
+        // A completed self-update starts a new version: remove the APK that
+        // was downloaded for it (the broadcast receiver covers this too).
+        UpdateCleanup.cleanupIfInstalled(this, versionNameValue)
         Shield.updateEnabled(prefs.shieldsEnabled)
         Shield.init(this)
+        // Per-site Shield overrides and custom filters load before any page.
+        Shield.updateSiteShields(featureStore.siteShields())
+        Shield.updateCustomRules(featureStore.customRules())
         setContentView(R.layout.activity_main)
 
         root = findViewById(R.id.root)
@@ -220,15 +266,10 @@ open class MainActivity : Activity() {
 
         applyEdgeToEdge()
 
-        btnBack.setOnClickListener { activeTab()?.webView?.goBack() }
-        btnForward.setOnClickListener { activeTab()?.webView?.goForward() }
-        btnReload.setOnClickListener {
-            val tab = activeTab() ?: return@setOnClickListener
-            if (tab.isPanel) return@setOnClickListener
-            if (tab.isHome) showHome(tab) else tab.webView?.reload()
-        }
+        // The four bottom toolbar buttons are remapped by the user's
+        // toolbar-actions preference (Settings → Bottom toolbar buttons).
+        applyToolbarConfig()
         tabDock.setOnClickListener { showTabSwitcher() }
-        btnMenu.setOnClickListener { showMenu() }
         findViewById<View>(R.id.btn_tab_switcher_close).setOnClickListener { hideTabSwitcher() }
         btnSwitcherNewTab.setOnClickListener {
             hideTabSwitcher()
@@ -260,10 +301,15 @@ open class MainActivity : Activity() {
         })
 
         if (privateWindow) applyPrivateChrome()
+        applyPrivateSecureFlag()
 
         val intentUrl = intent?.data?.toString()?.takeIf { it.isNotBlank() }
         if (tabs.isEmpty()) {
             addTab(target = intentUrl, private = privateWindow)
+            // A fresh normal launch can restore a saved workspace preset.
+            if (intentUrl.isNullOrBlank() && savedInstanceState == null && !privateWindow) {
+                applyWorkspacePreset()
+            }
         }
 
         if (!privateWindow) {
@@ -282,6 +328,23 @@ open class MainActivity : Activity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Returning from "Install unknown apps": once the user allowed it,
+        // carry on handing the downloaded update to the system installer.
+        // Keep waiting while the permission is still off (the prompt was
+        // closed, so this is the user's only path back to the installer).
+        if (awaitingInstallPermission) {
+            val file = pendingInstallFile
+            if (file == null || !file.exists()) {
+                awaitingInstallPermission = false
+            } else if (canInstallPackages()) {
+                awaitingInstallPermission = false
+                launchUpdateInstaller(file)
+            }
+        }
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         root.requestApplyInsets()
@@ -289,13 +352,35 @@ open class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_IMPORT_FILE && resultCode == RESULT_OK) {
-            val uri = data?.data ?: return
-            importFromUri(uri)
+        if (resultCode != RESULT_OK) return
+        when (requestCode) {
+            REQUEST_IMPORT_FILE -> data?.data?.let { importFromUri(it) }
+            REQUEST_IMPORT_RULES -> data?.data?.let { importCustomRules(it) }
+            REQUEST_EXPORT_RULES -> data?.data?.let { exportCustomRules(it) }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_LOCATION) {
+            val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+            val origin = pendingGeoOrigin
+            val callback = pendingGeoCallback
+            pendingGeoOrigin = null
+            pendingGeoCallback = null
+            if (origin != null && callback != null) callback.invoke(origin, granted, granted)
         }
     }
 
     override fun onDestroy() {
+        snackHandler.removeCallbacks(downloadsRefresh)
+        runCatching { tts?.stop() }
+        runCatching { tts?.shutdown() }
+        tts = null
         for (tab in tabs) {
             content.removeView(tab.view)
             tab.webView?.stopLoading()
@@ -400,6 +485,85 @@ open class MainActivity : Activity() {
         sheetPrivate = true
     }
 
+    /**
+     * Optional FLAG_SECURE for private windows: blanks the screen in Recents
+     * and blocks screenshots while the window is open (Settings toggle).
+     */
+    private fun applyPrivateSecureFlag() {
+        runCatching {
+            if (privateWindow && featureStore.privateSecureRecents) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+
+    // --------------------------------------------------------- toolbar layout
+
+    /** Remaps the four bottom toolbar buttons to the user's chosen actions. */
+    private fun applyToolbarConfig() {
+        val actions = featureStore.toolbarActions
+        val buttons = listOf(btnBack, btnForward, btnReload, btnMenu)
+        for (i in buttons.indices) {
+            val id = actions.getOrNull(i) ?: ToolbarActions.DEFAULT[i]
+            buttons[i].setImageResource(toolbarIcon(id))
+            buttons[i].setOnClickListener { runToolbarAction(id) }
+            buttons[i].contentDescription = ToolbarActions.LABELS[id] ?: id
+        }
+    }
+
+    private fun toolbarIcon(id: String): Int = when (id) {
+        ToolbarActions.FORWARD -> R.drawable.ic_forward
+        ToolbarActions.RELOAD -> R.drawable.ic_reload
+        ToolbarActions.HOME -> R.drawable.ic_home
+        ToolbarActions.NEWTAB -> R.drawable.ic_plus
+        ToolbarActions.TABS -> R.drawable.ic_tabs
+        ToolbarActions.READER -> R.drawable.ic_reader
+        ToolbarActions.DOWNLOADS -> R.drawable.ic_download
+        ToolbarActions.NOTES -> R.drawable.ic_notes
+        ToolbarActions.SHIELDS -> R.drawable.ic_shield
+        ToolbarActions.WORKSPACES -> R.drawable.ic_workspaces
+        ToolbarActions.SEARCH -> R.drawable.ic_search
+        else -> R.drawable.ic_back
+    }
+
+    private fun runToolbarAction(id: String) {
+        when (id) {
+            ToolbarActions.BACK -> activeTab()?.webView?.goBack()
+            ToolbarActions.FORWARD -> activeTab()?.webView?.goForward()
+            ToolbarActions.RELOAD -> {
+                val tab = activeTab() ?: return
+                if (tab.isPanel) return
+                if (tab.isHome) showHome(tab) else tab.webView?.reload()
+            }
+            ToolbarActions.MENU -> showMenu()
+            ToolbarActions.HOME -> showHomeInActiveTab()
+            ToolbarActions.NEWTAB -> addTab()
+            ToolbarActions.TABS -> showTabSwitcher()
+            ToolbarActions.READER -> toggleReaderMode()
+            ToolbarActions.DOWNLOADS -> showDownloads()
+            ToolbarActions.NOTES -> showNotes()
+            ToolbarActions.SHIELDS -> showShieldSheet()
+            ToolbarActions.WORKSPACES -> showWorkspaces()
+            ToolbarActions.SEARCH -> {
+                omnibox.requestFocus()
+                runCatching {
+                    val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                    imm.showSoftInput(omnibox, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+        }
+    }
+
+    /** Restores the saved start-page workspace on a fresh normal launch. */
+    private fun applyWorkspacePreset() {
+        val id = featureStore.workspacePresetId
+        if (id.isBlank()) return
+        val workspace = featureStore.workspace(id) ?: return
+        openWorkspace(workspace, announce = false)
+    }
+
     // ------------------------------------------------------------- fullscreen
 
     /**
@@ -501,13 +665,14 @@ open class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun addTab(target: String? = null, private: Boolean = false) {
         val isPrivate = private || privateWindow
-        val web = WebView(this).apply {
+        val web = WebView(this).apply web@ {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
             setBackgroundColor(if (isPrivate) PRIVATE_BG else NORMAL_BG)
             webViewClient = makeClient()
+            settings.javaScriptEnabled = true
             webChromeClient = object : WebChromeClient() {
                 override fun onReceivedTitle(view: WebView?, title: String?) {
                     val tab = view?.let { tabForView(it) } ?: return
@@ -532,6 +697,72 @@ open class MainActivity : Activity() {
 
                 override fun onHideCustomView() {
                     exitCustomView()
+                }
+
+                /**
+                 * Per-site pop-up permission: window.open requests only become
+                 * new tabs when the user enabled pop-ups for that site.
+                 */
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    userGesture: Boolean,
+                    resultMsg: Message?
+                ): Boolean {
+                    val host = Shield.hostOf(view?.url.orEmpty())
+                    if (!featureStore.permissionsFor(host, isPrivate).popups) return false
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                    val popupWeb = WebView(this@MainActivity).apply {
+                        webViewClient = makeClient()
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.cacheMode =
+                            if (isPrivate) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+                    }
+                    if (!Shield.attach(this@MainActivity, popupWeb)) shieldFallback[popupWeb] = true
+                    val popupTab = Tab(nextTabId++, popupWeb, popupWeb, private = isPrivate)
+                    transport.webView = popupWeb
+                    tabs.add(popupTab)
+                    showTab(tabs.lastIndex)
+                    return true
+                }
+
+                /**
+                 * Per-site location permission: the site must have Location
+                 * enabled, and Android still shows its own runtime prompt.
+                 */
+                override fun onGeolocationPermissionsShowPrompt(
+                    origin: String?,
+                    callback: GeolocationPermissions.Callback?
+                ) {
+                    if (origin.isNullOrBlank() || callback == null) return
+                    val host = runCatching { Uri.parse(origin).host }.getOrNull().orEmpty()
+                        .lowercase()
+                    if (!featureStore.permissionsFor(host, isPrivate).location) {
+                        callback.invoke(origin, false, false)
+                        return
+                    }
+                    val granted =
+                        ContextCompat.checkSelfPermission(
+                            this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION
+                        ) == PackageManager.PERMISSION_GRANTED ||
+                            ContextCompat.checkSelfPermission(
+                                this@MainActivity, Manifest.permission.ACCESS_COARSE_LOCATION
+                            ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        callback.invoke(origin, true, false)
+                    } else {
+                        pendingGeoOrigin = origin
+                        pendingGeoCallback = callback
+                        ActivityCompat.requestPermissions(
+                            this@MainActivity,
+                            arrayOf(
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                Manifest.permission.ACCESS_FINE_LOCATION
+                            ),
+                            REQUEST_LOCATION
+                        )
+                    }
                 }
             }
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
@@ -569,15 +800,21 @@ open class MainActivity : Activity() {
                     }
                 }
             }
-            // File downloads go to the system DownloadManager and are tracked.
+            // Normal tabs download through Gloam's own manager (pause/resume/
+            // folders); private tabs confirm first and use the untracked
+            // system downloader so nothing enters the list or history.
             setDownloadListener { url, _, _, mimeType, _ ->
-                startSystemDownload(url, mimeType)
+                if (isPrivate) {
+                    confirmPrivateDownload(url, mimeType)
+                } else {
+                    startGloamDownload(url, mimeType, settings.userAgentString)
+                }
             }
         }
         if (!Shield.attach(this, web)) shieldFallback[web] = true
         // Edge swipes navigate back/forward; a downward drag at the top of the
-        // page pull-to-refreshes. The listener returns false so normal page
-        // scrolling, taps and forms are untouched.
+        // page pull-to-refreshes (or focuses the address bar, per Settings).
+        // Mid-screen horizontal flings can switch tabs when enabled.
         val edgeSwipe = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(
                 e1: MotionEvent?,
@@ -597,6 +834,15 @@ open class MainActivity : Activity() {
                     if (web.width > 0 && e1.x > web.width - edge && dx < 0) {
                         web.goForward()
                         return true
+                    }
+                    if (featureStore.swipeTabs && tabs.size > 1 &&
+                        abs(dx) > dp(48) && abs(velocityX) > 260
+                    ) {
+                        val next = if (dx < 0) activeIndex + 1 else activeIndex - 1
+                        if (next in tabs.indices) {
+                            showTab(next)
+                            return true
+                        }
                     }
                 }
                 return false
@@ -648,7 +894,15 @@ open class MainActivity : Activity() {
                     if (pulledFromTop && event.y - downY > dp(130) &&
                         abs(event.x - downX) < dp(90)
                     ) {
-                        web.reload()
+                        if (featureStore.pullToFocus) {
+                            omnibox.requestFocus()
+                            runCatching {
+                                val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                                imm.showSoftInput(omnibox, InputMethodManager.SHOW_IMPLICIT)
+                            }
+                        } else {
+                            web.reload()
+                        }
                     }
                     pinching = false
                 }
@@ -774,7 +1028,19 @@ open class MainActivity : Activity() {
             web.removeJavascriptInterface("Gloam")
             web.addJavascriptInterface(HomeBridge(tab), "Gloam")
         }
-        val html = HomePage.html(tab.private, engineLabel(), prefs.shieldsEnabled, versionNameValue)
+        val home = featureStore.homeConfig
+        val bangs = Bangs.all(featureStore.customBangs())
+        // Offline sun/blue-hour strip for the configured city — pure maths.
+        val sun: SunTimes? = if (tab.private) null else runCatching {
+            val city = SunCalc.CITIES.getOrElse(home.cityIndex) { SunCalc.CITIES[0] }
+            val now = System.currentTimeMillis()
+            SunCalc.compute(city.lat, city.lon, now, SunCalc.timeZoneOffsetMinutes(now))
+        }.getOrNull()
+        val sunCity = SunCalc.CITIES.getOrElse(home.cityIndex) { SunCalc.CITIES[0] }.name
+        val html = HomePage.html(
+            tab.private, engineLabel(), prefs.shieldsEnabled, versionNameValue,
+            home, bangs, sun, sunCity
+        )
         Shield.setPageUrl(web, "")
         web.loadDataWithBaseURL(HomePage.BASE_URL, html, "text/html", "utf-8", null)
         if (activeTab()?.id == tab.id) {
@@ -824,6 +1090,10 @@ open class MainActivity : Activity() {
                 when (name) {
                     "bookmarks" -> showBookmarks()
                     "history" -> showHistory()
+                    "reading" -> showReadingList()
+                    "workspaces" -> showWorkspaces()
+                    "downloads" -> showDownloads()
+                    "notes" -> showNotes()
                     "import" -> showImportHub()
                     "sync" -> showSync()
                     "settings" -> showSettings()
@@ -848,6 +1118,67 @@ open class MainActivity : Activity() {
                 )
             }
             return arr.toString()
+        }
+
+        /** Quick notes for the home pinboard (normal tabs only). */
+        @JavascriptInterface
+        fun notes(): String {
+            if (!tab.isHome || tab.private) return "[]"
+            val arr = JSONArray()
+            for (n in featureStore.notes().take(12)) {
+                arr.put(
+                    JSONObject()
+                        .put("id", n.id)
+                        .put("text", n.text)
+                        .put("updatedAt", n.updatedAt)
+                        .put("url", n.url)
+                )
+            }
+            return arr.toString()
+        }
+
+        @JavascriptInterface
+        fun addNote(text: String?) {
+            if (!tab.isHome || tab.private) return
+            val clean = NoteItem.cleanText(text.orEmpty())
+            if (clean.isEmpty()) return
+            runOnUiThread { featureStore.addNote(clean) }
+        }
+
+        @JavascriptInterface
+        fun deleteNote(id: String?) {
+            if (!tab.isHome || tab.private) return
+            val clean = id?.trim().orEmpty()
+            if (clean.isEmpty()) return
+            runOnUiThread { featureStore.deleteNote(clean) }
+        }
+
+        /** Reading-list preview for the home widget (normal tabs only). */
+        @JavascriptInterface
+        fun reading(): String {
+            if (!tab.isHome || tab.private) return "[]"
+            val arr = JSONArray()
+            for (item in featureStore.readingList().take(5)) {
+                arr.put(
+                    JSONObject()
+                        .put("id", item.id)
+                        .put("title", item.title)
+                        .put("url", item.url)
+                        .put("excerpt", item.excerpt)
+                        .put("savedAt", item.savedAt)
+                        .put("wordCount", item.wordCount)
+                )
+            }
+            return arr.toString()
+        }
+
+        @JavascriptInterface
+        fun openReading(id: String?) {
+            if (!tab.isHome || tab.private) return
+            val clean = id?.trim().orEmpty()
+            if (clean.isEmpty()) return
+            val item = featureStore.readingItem(clean) ?: return
+            runOnUiThread { openReadingItem(item) }
         }
     }
 
@@ -1046,7 +1377,11 @@ open class MainActivity : Activity() {
 
     // --------------------------------------------------------- reader mode
 
-    /** Toggles a clean, text-focused reading view for the current page. */
+    /**
+     * Toggles the v1.4 reader: extracts the article once, re-renders it as a
+     * clean document (keeping the tab's original URL) with typography, theme,
+     * read-aloud, highlight and save-offline controls.
+     */
     private fun toggleReaderMode() {
         val tab = activeTab() ?: return
         val web = tab.webView ?: return
@@ -1055,24 +1390,264 @@ open class MainActivity : Activity() {
             return
         }
         if (tab.isReader) {
-            tab.isReader = false
-            web.loadUrl(tab.url)
-            toast(getString(R.string.reader_off))
-        } else {
-            tab.isReader = true
-            runCatching { web.evaluateJavascript(READER_JS, null) }
-            toast(getString(R.string.reader_on))
+            exitReader(tab)
+            return
         }
+        toast("Preparing reader…")
+        runCatching {
+            web.evaluateJavascript("JSON.parse(" + FeatureWeb.EXTRACT_JS + ")", { result ->
+                val article = parseArticleJson(result)
+                if (article == null || article.optString("content").isBlank()) {
+                    toast("Could not extract a readable article from this page")
+                    return@evaluateJavascript
+                }
+                tabArticles[tab.id] = result
+                renderReader(tab, article, featureStore.readerConfig)
+            })
+        }.onFailure { toast("Could not extract a readable article from this page") }
+    }
+
+    private fun parseArticleJson(result: String?): JSONObject? {
+        if (result.isNullOrBlank() || result == "null") return null
+        return runCatching { JSONObject(result) }.getOrNull()
+    }
+
+    private fun renderReader(tab: Tab, article: JSONObject, cfg: ReaderConfig) {
+        val web = tab.webView ?: return
+        val item = ReadingItem(
+            id = "",
+            url = tab.url,
+            title = article.optString("title"),
+            byline = article.optString("byline"),
+            excerpt = article.optString("excerpt"),
+            content = article.optString("content"),
+            savedAt = System.currentTimeMillis(),
+            wordCount = article.optInt("wordCount")
+        )
+        tab.isReader = true
+        stopSpeaking()
+        runCatching {
+            web.removeJavascriptInterface("GloamReader")
+            web.addJavascriptInterface(ReaderBridge(tab), "GloamReader")
+            // document.write keeps the tab's original URL in the omnibox.
+            web.evaluateJavascript(
+                "document.open();document.write(" + FeatureWeb.quote(
+                    FeatureWeb.readerHtml(item, cfg, tab.private)
+                ) + ");document.close();",
+                null
+            )
+        }
+        toast(getString(R.string.reader_on))
+    }
+
+    private fun exitReader(tab: Tab) {
+        val web = tab.webView ?: return
+        tab.isReader = false
+        stopSpeaking()
+        runCatching { web.removeJavascriptInterface("GloamReader") }
+        tabArticles.remove(tab.id)
+        web.loadUrl(tab.url)
+        toast(getString(R.string.reader_off))
+    }
+
+    /** Bridge for the in-page reader toolbar (only attached in reader mode). */
+    private inner class ReaderBridge(private val tab: Tab) {
+
+        @JavascriptInterface
+        fun action(name: String?) {
+            runOnUiThread {
+                when (name) {
+                    "exit" -> exitReader(tab)
+                    "smaller" -> updateReaderCfg { it.copy(size = (it.size - 1).coerceAtLeast(13)) }
+                    "bigger" -> updateReaderCfg { it.copy(size = (it.size + 1).coerceAtMost(28)) }
+                    "font" -> updateReaderCfg { it.copy(font = nextIn(ReaderConfig.FONTS, it.font)) }
+                    "theme" -> updateReaderCfg { it.copy(theme = nextIn(ReaderConfig.THEMES, it.theme)) }
+                    "speed" -> updateReaderCfg { it.copy(ttsSpeed = nextSpeed(it.ttsSpeed)) }
+                    "speak" -> toggleSpeaking(tab)
+                    "highlight" -> highlightSelection(tab)
+                    "archive" -> archiveReaderToReading(tab)
+                }
+            }
+        }
+
+        /** Saves the reader page's selected text as a quick note. */
+        @JavascriptInterface
+        fun highlight(text: String?) {
+            runOnUiThread { highlightSelection(tab, text?.trim().orEmpty()) }
+        }
+    }
+
+    private fun nextIn(values: List<String>, current: String): String {
+        val index = values.indexOf(current)
+        return values[(index + 1) % values.size]
+    }
+
+    private val SPEED_STEPS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+
+    private fun nextSpeed(current: Float): Float {
+        for (step in SPEED_STEPS) if (step > current + 0.01f) return step
+        return SPEED_STEPS.first()
+    }
+
+    /** Persists a reader config change and restyles the open reader live. */
+    private fun updateReaderCfg(transform: (ReaderConfig) -> ReaderConfig) {
+        val cfg = transform(featureStore.readerConfig)
+        featureStore.readerConfig = cfg
+        if (speaking) runCatching { tts?.setSpeechRate(cfg.ttsSpeed) }
+        val tab = activeTab() ?: return
+        if (!tab.isReader) return
+        runCatching {
+            tab.webView?.evaluateJavascript(
+                FeatureWeb.readerApplyJs(cfg, canSave = !tab.private), null
+            )
+        }
+    }
+
+    private fun ensureTts(): TextToSpeech? {
+        if (tts != null) return tts
+        runCatching {
+            tts = TextToSpeech(this) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsReady = true
+                    runCatching { tts?.setLanguage(java.util.Locale.US) }
+                }
+            }
+        }
+        return tts
+    }
+
+    private fun toggleSpeaking(tab: Tab) {
+        if (speaking) {
+            stopSpeaking()
+            return
+        }
+        val article = parseArticleJson(tabArticles[tab.id]) ?: return
+        val content = article.optString("content")
+        if (content.isBlank()) return
+        val engine = ensureTts() ?: return
+        if (!ttsReady) {
+            toast("Voice data is still loading — try again in a moment")
+            return
+        }
+        speaking = true
+        runCatching {
+            engine.setSpeechRate(featureStore.readerConfig.ttsSpeed)
+            engine.speak(
+                content.replace('\n', ' ').take(20_000),
+                TextToSpeech.QUEUE_FLUSH, null, "gloam-reader"
+            )
+        }
+        runCatching {
+            tab.webView?.evaluateJavascript(
+                "window.__gloamReaderSpeak && window.__gloamReaderSpeak(true)", null
+            )
+        }
+        toast("Reading aloud…")
+    }
+
+    private fun stopSpeaking() {
+        if (!speaking && tts == null) return
+        speaking = false
+        runCatching { tts?.stop() }
+        val tab = activeTab()
+        if (tab?.isReader == true) {
+            runCatching {
+                tab.webView?.evaluateJavascript(
+                    "window.__gloamReaderSpeak && window.__gloamReaderSpeak(false)", null
+                )
+            }
+        }
+    }
+
+    /** Highlights saved as a quick note; private pages never leave a trace. */
+    private fun highlightSelection(tab: Tab, provided: String = "") {
+        if (tab.private) {
+            toast("Private pages never leave a highlight behind")
+            return
+        }
+        if (provided.isEmpty()) {
+            toast("Select some text first, then tap Highlight")
+            return
+        }
+        val source = tab.title.ifBlank { Shield.hostOf(tab.url) }
+        val note = if (provided.length > NoteItem.MAX_TEXT - 80) {
+            provided.take(NoteItem.MAX_TEXT - 80) + "…"
+        } else {
+            provided
+        }
+        featureStore.addNote("“$note”\n— $source", tab.url)
+        toast("Saved to notes")
+    }
+
+    /** Archives the open reader article into the offline reading list. */
+    private fun archiveReaderToReading(tab: Tab) {
+        if (tab.private) {
+            toast("Private pages are never saved to the reading list")
+            return
+        }
+        val article = parseArticleJson(tabArticles[tab.id]) ?: return
+        if (article.optString("content").isBlank()) {
+            toast("Nothing to archive from this page")
+            return
+        }
+        val item = featureStore.saveReading(
+            ReadingItem(
+                id = "",
+                url = tab.url,
+                title = article.optString("title"),
+                byline = article.optString("byline"),
+                excerpt = article.optString("excerpt"),
+                content = article.optString("content"),
+                savedAt = System.currentTimeMillis(),
+                wordCount = article.optInt("wordCount")
+            )
+        )
+        toast("Saved offline — ${item.title}")
+    }
+
+    /** Saves the current page's readable text for later, fully offline. */
+    private fun saveCurrentPageToReading() {
+        val tab = activeTab() ?: return
+        val web = tab.webView
+        if (web == null || tab.url.isBlank() || isHomeUrl(tab.url)) {
+            toast(getString(R.string.open_a_page_first))
+            return
+        }
+        if (tab.private) {
+            toast("Private pages are never saved to the reading list")
+            return
+        }
+        toast("Extracting article…")
+        runCatching {
+            web.evaluateJavascript("JSON.parse(" + FeatureWeb.EXTRACT_JS + ")", { result ->
+                val article = parseArticleJson(result)
+                if (article == null || article.optString("content").isBlank()) {
+                    toast("Could not extract a readable article from this page")
+                    return@evaluateJavascript
+                }
+                val item = featureStore.saveReading(
+                    ReadingItem(
+                        id = "",
+                        url = tab.url,
+                        title = article.optString("title"),
+                        byline = article.optString("byline"),
+                        excerpt = article.optString("excerpt"),
+                        content = article.optString("content"),
+                        savedAt = System.currentTimeMillis(),
+                        wordCount = article.optInt("wordCount")
+                    )
+                )
+                toast("Saved for later — ${item.title}")
+            })
+        }.onFailure { toast("Could not extract a readable article from this page") }
     }
 
     // ------------------------------------------------------------ downloads
 
-    /** Hands a download to the system DownloadManager and records it. */
+    /** Hands a download to the system DownloadManager (private tabs only). */
     private fun startSystemDownload(url: String, mimeType: String?) {
         runCatching {
-            val fileName = url.substringAfterLast('/').substringBefore('?')
-                .ifBlank { "gloam-download" }
-                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val fileName = DownloadNaming.fileNameFrom(url)
             val request = android.app.DownloadManager.Request(Uri.parse(url))
                 .setMimeType(mimeType ?: "application/octet-stream")
                 .setNotificationVisibility(
@@ -1083,36 +1658,230 @@ open class MainActivity : Activity() {
                     android.os.Environment.DIRECTORY_DOWNLOADS, fileName
                 )
             val dm = getSystemService(DOWNLOAD_SERVICE) as android.app.DownloadManager
-            val id = dm.enqueue(request)
-            prefs.addDownload(id, fileName, url)
+            dm.enqueue(request)
             toast(getString(R.string.download_started))
         }.onFailure { toast(getString(R.string.download_failed)) }
     }
 
-    /** Lists downloads Gloam has started; tapping opens a completed file. */
+    /** Confirms a private-tab download, then uses the untracked system flow. */
+    private fun confirmPrivateDownload(url: String, mimeType: String?) {
+        val name = DownloadNaming.fileNameFrom(url)
+        openSheet(
+            title = getString(R.string.private_download_title),
+            subtitle = name,
+            footer = { footer ->
+                footer.addView(
+                    GloamUi.dangerButton(this, getString(R.string.private_download_confirm)) {
+                        closeSheet()
+                        startSystemDownload(url, mimeType)
+                    }
+                )
+                footer.addView(
+                    GloamUi.outlineButton(this, getString(R.string.sheet_cancel), privateWindow) {
+                        closeSheet()
+                    }
+                )
+            }
+        ) { body ->
+            body.addView(
+                sheetNote(
+                    getString(R.string.private_download_note),
+                    R.drawable.ic_lock, GloamUi.PRIVATE
+                )
+            )
+        }
+    }
+
+    /** Normal-tab downloads go through Gloam's own resumable manager. */
+    private fun startGloamDownload(url: String, mimeType: String?, userAgent: String?) {
+        val task = downloads.enqueue(url, null, mimeType, userAgent, featureStore.downloadAutoSort)
+        if (task == null) {
+            toast(getString(R.string.download_failed))
+            return
+        }
+        toast("Downloading ${task.fileName}")
+    }
+
+    /** Gloam download manager: progress, pause/resume, cancel, open, remove. */
     private fun showDownloads() {
         openPanelTab(getString(R.string.downloads), "gloam://downloads") {
             val (scroll, body) = panelScroll()
-            body.addView(panelHeader(getString(R.string.downloads), null))
-            val items = prefs.downloads()
+            val items = downloads.tasks()
+            body.addView(
+                panelHeader(
+                    getString(R.string.downloads),
+                    if (items.isEmpty()) null else pluralRows(items.size, "download")
+                )
+            )
             if (items.isEmpty()) {
-                body.addView(emptyState(this, R.drawable.ic_import, getString(R.string.no_downloads)))
+                body.addView(emptyState(this, R.drawable.ic_download, getString(R.string.no_downloads)))
             } else {
-                val dm = getSystemService(DOWNLOAD_SERVICE) as android.app.DownloadManager
-                for ((id, title, url) in items) {
-                    body.addView(
-                        GloamUi.listRow(
-                            this, R.drawable.ic_file, title, Shield.hostOf(url),
-                            accentHex = if (privateWindow) GloamUi.PRIVATE else GloamUi.BLUEPRINT,
-                            trailingIconRes = R.drawable.ic_external,
-                            trailingTintHex = GloamUi.BLUEPRINT,
-                            onTrailingClick = { openDownload(dm, id) }
-                        ) { openDownload(dm, id) }
-                    )
-                }
+                for (task in items) body.addView(downloadRow(task))
+            }
+            if (items.any { it.active }) {
+                body.addView(sheetNote(getString(R.string.downloads_active_note), R.drawable.ic_download))
+                snackHandler.removeCallbacks(downloadsRefresh)
+                snackHandler.postDelayed(downloadsRefresh, 900)
             }
             scroll
         }
+    }
+
+    private fun downloadRow(task: GloamDownloads.Task): View {
+        val accent = if (privateWindow) GloamUi.PRIVATE else GloamUi.BLUEPRINT
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.gloam_row)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        top.addView(GloamUi.iconBubble(this, R.drawable.ic_download, accent, 40, 19, 14).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) }
+        })
+        val titles = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titles.addView(GloamUi.text(this, task.fileName, 13.5f, GloamUi.TEXT, GloamUi.BODY_FAMILY, 600, 2))
+        val statusText = when (task.status) {
+            GloamDownloads.Status.RUNNING -> {
+                val pct = if (task.total > 0) " · ${task.received * 100 / task.total}%" else ""
+                "Downloading$pct"
+            }
+            GloamDownloads.Status.QUEUED -> "Queued…"
+            GloamDownloads.Status.PAUSED -> "Paused · ${downloadSize(task.received)}"
+            GloamDownloads.Status.DONE -> "Done · ${downloadSize(task.received)}"
+            GloamDownloads.Status.FAILED ->
+                "Failed · ${task.error.ifBlank { "check the connection" }}"
+        }
+        titles.addView(
+            GloamUi.text(
+                this, "$statusText · ${downloads.folderLabel(task)}",
+                11f, GloamUi.TEXT_MUTED, GloamUi.BODY_FAMILY, 500, 1
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(2) }
+            }
+        )
+        top.addView(titles)
+        row.addView(top)
+        if (task.status == GloamDownloads.Status.RUNNING && task.total > 0) {
+            row.addView(
+                ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    max = 100
+                    progress = (task.received * 100 / task.total).toInt().coerceIn(0, 100)
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(4)
+                    ).apply { topMargin = dp(8) }
+                }
+            )
+        }
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        fun action(label: String, accentHex: String, onClick: () -> Unit) {
+            actions.addView(smallButton(label, accentHex, onClick))
+        }
+        when (task.status) {
+            GloamDownloads.Status.RUNNING, GloamDownloads.Status.QUEUED -> {
+                action("Pause", GloamUi.WARNING) {
+                    downloads.pause(task.id)
+                    refreshActivePanel()
+                }
+                action("Cancel", GloamUi.DANGER) {
+                    downloads.cancel(task.id)
+                    refreshActivePanel()
+                }
+            }
+            GloamDownloads.Status.PAUSED -> {
+                action("Resume", GloamUi.SIGNAL) {
+                    downloads.resume(task.id)
+                    refreshActivePanel()
+                }
+                action("Cancel", GloamUi.DANGER) {
+                    downloads.cancel(task.id)
+                    refreshActivePanel()
+                }
+            }
+            GloamDownloads.Status.DONE -> {
+                action("Open", GloamUi.BLUEPRINT) { openGloamDownload(task) }
+                action("Remove", GloamUi.DANGER) {
+                    downloads.remove(task.id)
+                    refreshActivePanel()
+                }
+            }
+            GloamDownloads.Status.FAILED -> {
+                action("Retry", GloamUi.SIGNAL) {
+                    downloads.resume(task.id)
+                    refreshActivePanel()
+                }
+                action("Remove", GloamUi.DANGER) {
+                    downloads.remove(task.id)
+                    refreshActivePanel()
+                }
+            }
+        }
+        row.addView(actions)
+        return row
+    }
+
+    private fun smallButton(label: String, accentHex: String, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            isAllCaps = false
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            minHeight = dp(38)
+            setPadding(dp(14), 0, dp(14), 0)
+            setTypeface(GloamUi.typeface(this@MainActivity, GloamUi.DISPLAY_FAMILY, 600), Typeface.NORMAL)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(Color.parseColor(accentHex))
+            setBackgroundResource(R.drawable.gloam_button_outline)
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)
+            ).apply { marginEnd = dp(8) }
+            setOnClickListener { onClick() }
+        }
+
+    private fun downloadSize(bytes: Long): String = when {
+        bytes <= 0 -> "0 KB"
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+        bytes < 1024L * 1024 * 1024 -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1048576.0)
+        else -> String.format(java.util.Locale.US, "%.2f GB", bytes / 1073741824.0)
+    }
+
+    private fun openGloamDownload(task: GloamDownloads.Task) {
+        val file = downloads.fileFor(task)
+        if (!file.exists()) {
+            toast(getString(R.string.download_not_ready))
+            return
+        }
+        val uri = runCatching {
+            FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+        }.getOrNull()
+        if (uri == null) {
+            toast(getString(R.string.download_open_failed))
+            return
+        }
+        runCatching {
+            startActivity(DocumentViewerActivity.intent(this, uri.toString(), task.fileName))
+        }.onFailure { toast(getString(R.string.download_open_failed)) }
     }
 
     /** Prints the current page through the system print dialog (PDF + printers). */
@@ -1131,18 +1900,6 @@ open class MainActivity : Activity() {
             val attrs = android.print.PrintAttributes.Builder().build()
             printManager.print(getString(R.string.app_name), adapter, attrs)
         }.onFailure { toast(getString(R.string.print_failed)) }
-    }
-
-    private fun openDownload(dm: android.app.DownloadManager, id: Long) {
-        val uri = runCatching { dm.getUriForDownloadedFile(id) }.getOrNull()
-        if (uri == null) {
-            toast(getString(R.string.download_not_ready))
-            return
-        }
-        val name = prefs.downloads().firstOrNull { it.first == id }?.second.orEmpty()
-        runCatching {
-            startActivity(DocumentViewerActivity.intent(this, uri.toString(), name))
-        }.onFailure { toast(getString(R.string.download_open_failed)) }
     }
 
     private fun refreshTabUi() {
@@ -1450,6 +2207,8 @@ open class MainActivity : Activity() {
                 }
                 tab.url = u
                 Shield.setPageUrl(view, u)
+                Shield.beginPage(u)
+                applySitePermissions(view, u, tab.private)
                 injectShieldScripts(view, u)
                 progress.visibility = View.VISIBLE
             }
@@ -1479,6 +2238,11 @@ open class MainActivity : Activity() {
                 if (!tab.private && u.startsWith("http", ignoreCase = true)) {
                     store.recordVisit(u, tab.title)
                 }
+                if (tab.private && u.startsWith("http", ignoreCase = true)) {
+                    // Private session history stays in memory for this session.
+                    sessionHistory.add(u to tab.title.ifBlank { Shield.hostOf(u) })
+                    if (sessionHistory.size > 200) sessionHistory.removeAt(0)
+                }
             }
             progress.visibility = View.GONE
             if (activeTab()?.id == tab.id) {
@@ -1490,6 +2254,26 @@ open class MainActivity : Activity() {
             if (!tab.private && !privateWindow && u.startsWith("http", ignoreCase = true)) {
                 injectAutofill(tab, u)
             }
+        }
+    }
+
+    /**
+     * Applies the per-site permission set for [url] to [view]: JavaScript,
+     * images, cookies and third-party cookies. Pop-ups are enforced in
+     * `onCreateWindow` and location in `onGeolocationPermissionsShowPrompt`.
+     */
+    private fun applySitePermissions(view: WebView, url: String, isPrivate: Boolean) {
+        val host = Shield.hostOf(url)
+        if (host.isBlank() || !url.startsWith("http", ignoreCase = true)) return
+        val perms = featureStore.permissionsFor(host, isPrivate)
+        runCatching {
+            view.settings.javaScriptEnabled = perms.js
+            view.settings.blockNetworkImage = !perms.images
+        }
+        runCatching {
+            val cookies = CookieManager.getInstance()
+            cookies.setAcceptCookie(perms.cookies)
+            cookies.setAcceptThirdPartyCookies(view, perms.cookies && perms.thirdPartyCookies)
         }
     }
 
@@ -1546,6 +2330,8 @@ open class MainActivity : Activity() {
     }
 
     private fun resolveInput(text: String): String {
+        // `!keyword query` runs against built-in + custom search bangs first.
+        Bangs.resolve(text, featureStore.customBangs())?.let { return it }
         if (text.startsWith("http://", ignoreCase = true) ||
             text.startsWith("https://", ignoreCase = true)
         ) return text
@@ -1623,15 +2409,26 @@ open class MainActivity : Activity() {
                     }
                 )
             }
+            fun rowText(iconRes: Int, label: String, action: () -> Unit) {
+                body.addView(
+                    GloamUi.rowCard(this, iconRes, label, accentHex = accent, chevron = true) {
+                        closeSheet()
+                        action()
+                    }
+                )
+            }
             if (privateWindow) {
                 row(R.drawable.ic_plus, R.string.new_private_tab) { addTab(private = true) }
                 row(R.drawable.ic_window, R.string.new_normal_window) { openNormalWindow() }
                 row(R.drawable.ic_home, R.string.home) { showHomeInActiveTab() }
                 row(R.drawable.ic_search, R.string.find_in_page) { showFindBar() }
                 row(R.drawable.ic_reader, R.string.reader_mode) { toggleReaderMode() }
+                rowText(R.drawable.ic_picker, "Media on this page") { showMediaSheet() }
+                rowText(R.drawable.ic_shield, "Gloam Shield") { showShieldSheet() }
                 row(R.drawable.ic_print, R.string.print_page) { printCurrentPage() }
                 row(R.drawable.ic_bookmark, R.string.add_bookmark) { bookmarkCurrent() }
                 row(R.drawable.ic_bookmark, R.string.bookmarks) { showBookmarks() }
+                rowText(R.drawable.ic_history, getString(R.string.session_history)) { showPrivateHistory() }
                 row(R.drawable.ic_update, R.string.check_updates) { checkForUpdates(silent = false) }
                 row(R.drawable.ic_settings, R.string.settings) { showSettings() }
                 row(R.drawable.ic_info, R.string.about) { showAbout() }
@@ -1642,11 +2439,17 @@ open class MainActivity : Activity() {
                 row(R.drawable.ic_home, R.string.home) { showHomeInActiveTab() }
                 row(R.drawable.ic_search, R.string.find_in_page) { showFindBar() }
                 row(R.drawable.ic_reader, R.string.reader_mode) { toggleReaderMode() }
+                rowText(R.drawable.ic_bookmark, getString(R.string.reading_save)) { saveCurrentPageToReading() }
+                rowText(R.drawable.ic_workspaces, getString(R.string.workspaces)) { showWorkspaces() }
+                rowText(R.drawable.ic_notes, getString(R.string.notes)) { showNotes() }
+                rowText(R.drawable.ic_picker, "Media on this page") { showMediaSheet() }
+                rowText(R.drawable.ic_shield, "Gloam Shield") { showShieldSheet() }
                 row(R.drawable.ic_print, R.string.print_page) { printCurrentPage() }
                 row(R.drawable.ic_bookmark, R.string.add_bookmark) { bookmarkCurrent() }
                 row(R.drawable.ic_bookmark, R.string.bookmarks) { showBookmarks() }
                 row(R.drawable.ic_history, R.string.history) { showHistory() }
-                row(R.drawable.ic_import, R.string.downloads) { showDownloads() }
+                row(R.drawable.ic_download, R.string.downloads) { showDownloads() }
+                rowText(R.drawable.ic_settings, getString(R.string.site_permissions)) { showSitePermissions() }
                 row(R.drawable.ic_import, R.string.import_from_browser) { showImportHub() }
                 row(R.drawable.ic_sync, R.string.sync_with_windows) { showSync() }
                 row(R.drawable.ic_update, R.string.check_updates) { checkForUpdates(silent = false) }
@@ -1989,6 +2792,14 @@ open class MainActivity : Activity() {
                 GloamUi.rowCard(this, R.drawable.ic_key, getString(R.string.system_autofill_settings),
                     accentHex = accent, chevron = true) { openAutofillSettings() }
             )
+            body.addView(sheetSection("Sync (opt-in)"))
+            body.addView(
+                GloamUi.switchRow(
+                    this, getString(R.string.sync_vault_title),
+                    getString(R.string.sync_vault_desc),
+                    featureStore.vaultSyncEnabled, priv
+                ) { featureStore.vaultSyncEnabled = it }
+            )
             body.addView(sheetNote(getString(R.string.vault_note), R.drawable.ic_info))
             scroll
         }
@@ -2255,6 +3066,20 @@ open class MainActivity : Activity() {
                         R.drawable.ic_sync, GloamUi.SIGNAL
                     )
                 )
+                body.addView(
+                    GloamUi.switchRow(
+                        this, getString(R.string.sync_vault_title),
+                        getString(R.string.sync_vault_desc),
+                        featureStore.vaultSyncEnabled, priv
+                    ) { featureStore.vaultSyncEnabled = it }
+                )
+                body.addView(
+                    sheetNote(
+                        "Notes sync too: the pinboard merges with Gloam on Windows " +
+                            "newer-note-wins. Private pages are never part of it.",
+                        R.drawable.ic_notes
+                    )
+                )
             }
             val (_, host) = GloamUi.labeledField(
                 this, getString(R.string.sync_host_hint), getString(R.string.sync_host_hint),
@@ -2312,17 +3137,26 @@ open class MainActivity : Activity() {
                 prefs.deviceToken = result.deviceToken
                 prefs.deviceName = deviceName
                 prefs.serverName = result.serverName
-                // Pull the existing Windows bookmarks/history once after pairing.
+                // Pull the existing Windows bookmarks/history/notes once.
                 val snapshot = SyncClient.snapshot(host, port, result.deviceToken)
                 val (addedBm, addedH) = store.mergeRemote(snapshot.bookmarks, snapshot.history)
+                val noteResult = featureStore.mergeNotes(snapshot.notes)
                 prefs.lastSyncAt = System.currentTimeMillis() / 1000
                 prefs.lastReceivedBookmarks = addedBm
                 prefs.lastReceivedHistory = addedH
+                var vaultMessage = ""
+                if (snapshot.vaultBlob.isNotBlank() && featureStore.vaultSyncEnabled) {
+                    vaultMessage = mergeVaultBlob(snapshot.vaultBlob)
+                }
                 runOnUiThread {
                     toast("Paired with ${result.serverName.ifBlank { host }}")
                     if (addedBm + addedH > 0) {
                         toast("Pulled $addedBm bookmarks · $addedH history items")
                     }
+                    if (noteResult.added + noteResult.updated > 0) {
+                        toast("Notes: ${noteResult.added} new · ${noteResult.updated} updated")
+                    }
+                    if (vaultMessage.isNotEmpty()) toast(vaultMessage)
                     refreshActivePanel()
                 }
             } catch (e: SyncClient.SyncException) {
@@ -2342,11 +3176,20 @@ open class MainActivity : Activity() {
         val history = store.syncHistory()
         Thread {
             try {
+                // Opt-in v2 payloads: notes always (when non-empty), the vault
+                // only when the user enabled encrypted vault sync.
+                val notes = featureStore.notes()
+                val vaultBlob = if (featureStore.vaultSyncEnabled && prefs.isPaired) {
+                    runCatching {
+                        VaultCrypto.encrypt(vault.exportJson(), prefs.deviceToken)
+                    }.getOrNull()
+                } else null
                 val result = SyncClient.sync(
                     host, port, prefs.deviceToken, prefs.deviceId, deviceName,
-                    bookmarks, history
+                    bookmarks, history, notes, vaultBlob
                 )
                 val (addedBm, addedH) = store.mergeRemote(result.bookmarks, result.history)
+                val noteResult = featureStore.mergeNotes(result.notes)
                 prefs.serverHost = host.trim()
                 prefs.serverPort = port
                 prefs.serverName = result.deviceName
@@ -2355,6 +3198,10 @@ open class MainActivity : Activity() {
                 prefs.lastSentHistory = history.size
                 prefs.lastReceivedBookmarks = result.receivedBookmarks
                 prefs.lastReceivedHistory = result.receivedHistory
+                var vaultMessage = ""
+                if (result.vaultBlob.isNotBlank() && featureStore.vaultSyncEnabled) {
+                    vaultMessage = mergeVaultBlob(result.vaultBlob)
+                }
                 runOnUiThread {
                     toast(
                         getString(
@@ -2363,12 +3210,34 @@ open class MainActivity : Activity() {
                             result.receivedBookmarks, result.receivedHistory
                         )
                     )
+                    if (noteResult.added + noteResult.updated > 0) {
+                        toast("Notes: ${noteResult.added} new · ${noteResult.updated} updated")
+                    }
+                    if (vaultMessage.isNotEmpty()) toast(vaultMessage)
                     refreshActivePanel()
                 }
             } catch (e: SyncClient.SyncException) {
                 runOnUiThread { toast(e.message ?: "Sync failed") }
             }
         }.start()
+    }
+
+    /**
+     * Decrypts an opaque vault envelope with this device's pairing secret and
+     * merges it additively. Returns a short status message ("" when there is
+     * nothing to report). Runs on a background thread.
+     */
+    private fun mergeVaultBlob(blob: String): String {
+        val plain = VaultCrypto.decrypt(blob, prefs.deviceToken)
+        if (plain == null) {
+            return "Vault sync: received an envelope this device could not open"
+        }
+        val (logins, profiles) = vault.mergeJson(plain)
+        return if (logins + profiles > 0) {
+            "Vault sync added $logins logins · $profiles details"
+        } else {
+            ""
+        }
     }
 
     // -------------------------------------------------------------- settings
@@ -2453,6 +3322,64 @@ open class MainActivity : Activity() {
                 }
             )
 
+            // Features — reading list, notes, workspaces, permissions, bangs.
+            body.addView(sheetSection(getString(R.string.settings_features)))
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_workspaces, getString(R.string.workspaces),
+                    accentHex = accent, chevron = true) { showWorkspaces() }
+            )
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_notes, getString(R.string.notes),
+                    accentHex = accent, chevron = true) { showNotes() }
+            )
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_reader, getString(R.string.reading_list),
+                    accentHex = accent, chevron = true) { showReadingList() }
+            )
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_lock, getString(R.string.site_permissions),
+                    accentHex = accent, chevron = true) { showSitePermissions() }
+            )
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_search, getString(R.string.bangs_title),
+                    accentHex = accent, chevron = true) { showBangsEditor() }
+            )
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_home, getString(R.string.home_customize),
+                    accentHex = accent, chevron = true) { showHomeCustomize() }
+            )
+            body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_tabs, getString(R.string.toolbar_title),
+                    accentHex = accent, chevron = true) { showToolbarEditor() }
+            )
+            body.addView(
+                GloamUi.switchRow(
+                    this, getString(R.string.gesture_pull_focus),
+                    getString(R.string.gesture_pull_focus_desc), featureStore.pullToFocus, priv
+                ) { featureStore.pullToFocus = it }
+            )
+            body.addView(
+                GloamUi.switchRow(
+                    this, getString(R.string.gesture_swipe_tabs),
+                    getString(R.string.gesture_swipe_tabs_desc), featureStore.swipeTabs, priv
+                ) { featureStore.swipeTabs = it }
+            )
+            body.addView(
+                GloamUi.switchRow(
+                    this, getString(R.string.download_sort),
+                    getString(R.string.download_sort_desc), featureStore.downloadAutoSort, priv
+                ) { featureStore.downloadAutoSort = it }
+            )
+            body.addView(
+                GloamUi.switchRow(
+                    this, getString(R.string.private_secure),
+                    getString(R.string.private_secure_desc), featureStore.privateSecureRecents, priv
+                ) {
+                    featureStore.privateSecureRecents = it
+                    applyPrivateSecureFlag()
+                }
+            )
+
             // Data & updates.
             body.addView(sheetSection(getString(R.string.settings_data)))
             body.addView(
@@ -2509,6 +3436,1107 @@ open class MainActivity : Activity() {
                     ).apply { topMargin = dp(16) }
                 }
             )
+            scroll
+        }
+    }
+
+    // ------------------------------------------------------------ shield sheet
+
+    /** Per-page Shield stats, per-site overrides, element zapper, filters. */
+    private fun showShieldSheet() {
+        val tab = activeTab()
+        val web = tab?.webView
+        if (web == null || tab.isHome || tab.url.isBlank()) {
+            openSheet(
+                title = "Gloam Shield",
+                subtitle = "Ads, trackers and elements"
+            ) { body ->
+                body.addView(
+                    sheetNote(
+                        "Gloam Shield blocks ads, trackers and known malicious " +
+                            "requests with local filter lists, and hides ad " +
+                            "elements on pages. Open a site to manage it here.",
+                        R.drawable.ic_shield
+                    )
+                )
+                body.addView(
+                    GloamUi.switchRow(
+                        this, getString(R.string.settings_shields),
+                        getString(R.string.settings_shields_desc),
+                        prefs.shieldsEnabled, privateWindow
+                    ) {
+                        prefs.shieldsEnabled = it
+                        Shield.updateEnabled(it)
+                    }
+                )
+            }
+            return
+        }
+        val stats = Shield.statsFor(web)
+        val host = stats.host
+        val site = featureStore.siteShield(host)
+        openSheet(
+            title = if (host.isBlank()) "Gloam Shield" else host,
+            subtitle = pluralRows(stats.blocked, "request blocked on this page"),
+            footer = { footer ->
+                footer.addView(
+                    GloamUi.outlineButton(
+                        this, getString(R.string.shields_zapper), privateWindow,
+                        R.drawable.ic_picker
+                    ) {
+                        closeSheet()
+                        startZapper(web, host)
+                    }
+                )
+                footer.addView(
+                    GloamUi.outlineButton(
+                        this, getString(R.string.shields_custom_rules), privateWindow,
+                        R.drawable.ic_file
+                    ) {
+                        closeSheet()
+                        showCustomRules()
+                    }
+                )
+            }
+        ) { body ->
+            body.addView(
+                sheetNote(
+                    if (stats.blocked > 0 || stats.hiddenRules > 0) {
+                        "${stats.blocked} requests blocked and ${stats.hiddenRules} " +
+                            "element-hiding rules applied on this page."
+                    } else {
+                        "Nothing blocked on this page yet. Scroll or reload to let " +
+                            "Shield count requests."
+                    },
+                    R.drawable.ic_shield,
+                    if (stats.blocked > 0) GloamUi.SIGNAL else GloamUi.BLUEPRINT
+                )
+            )
+            body.addView(sheetSection("This site"))
+            body.addView(
+                GloamUi.switchRow(
+                    this, "Block ads & trackers here",
+                    if (site?.blocking != null) "Site override" else "Follows the global Shields setting",
+                    site?.blocking ?: true, privateWindow
+                ) { on ->
+                    setSiteShieldField(host, (site ?: SiteShield()).copy(blocking = on))
+                }
+            )
+            body.addView(
+                GloamUi.switchRow(
+                    this, "Hide ad elements here",
+                    if (site?.cosmetic != null) "Site override" else "Follows the global Shields setting",
+                    site?.cosmetic ?: true, privateWindow
+                ) { on ->
+                    setSiteShieldField(host, (site ?: SiteShield()).copy(cosmetic = on))
+                }
+            )
+            if (stats.hasSiteOverride) {
+                body.addView(
+                    GloamUi.outlineButton(this, "Reset this site to the global setting", privateWindow) {
+                        featureStore.setSiteShield(host, null)
+                        Shield.updateSiteShields(featureStore.siteShields())
+                        closeSheet()
+                        toast("Site Shields reset")
+                    }
+                )
+            }
+            body.addView(sheetSection("Global"))
+            body.addView(
+                GloamUi.switchRow(
+                    this, getString(R.string.settings_shields),
+                    getString(R.string.settings_shields_desc),
+                    prefs.shieldsEnabled, privateWindow
+                ) {
+                    prefs.shieldsEnabled = it
+                    Shield.updateEnabled(it)
+                }
+            )
+        }
+    }
+
+    private fun setSiteShieldField(host: String, config: SiteShield?) {
+        featureStore.setSiteShield(host, config)
+        Shield.updateSiteShields(featureStore.siteShields())
+        // Reload the page so the new per-site setting takes effect at once.
+        activeTab()?.webView?.reload()
+    }
+
+    /** Element picker: tap an element to hide it and store a custom filter. */
+    private fun startZapper(web: WebView, host: String) {
+        if (host.isBlank()) {
+            toast("Open a site first")
+            return
+        }
+        runCatching {
+            web.removeJavascriptInterface("__GloamZapper")
+            web.addJavascriptInterface(object {
+                @JavascriptInterface
+                fun pick(selector: String?) {
+                    runOnUiThread {
+                        runCatching { web.removeJavascriptInterface("__GloamZapper") }
+                        val rule = CustomRulesCodec.zapperRule(host, selector.orEmpty())
+                        if (rule == null) {
+                            toast("Could not save that element")
+                            return@runOnUiThread
+                        }
+                        featureStore.addCustomRule(rule)
+                        Shield.updateCustomRules(featureStore.customRules())
+                        toast("Element hidden — filter saved for $host")
+                    }
+                }
+
+                @JavascriptInterface
+                fun cancel() {
+                    runCatching { web.removeJavascriptInterface("__GloamZapper") }
+                }
+            }, "__GloamZapper")
+        }
+        runCatching { web.evaluateJavascript(FeatureWeb.ZAPPER_JS, null) }
+        toast("Tap an element to hide it on this site")
+    }
+
+    /** Custom filters: add/remove lines, import a file, export uBlock text. */
+    private fun showCustomRules() {
+        openPanelTab(getString(R.string.shields_custom_rules), "gloam://rules") {
+            val (scroll, body) = panelScroll()
+            val rules = featureStore.customRules()
+            val accent = if (privateWindow) GloamUi.PRIVATE else GloamUi.BLUEPRINT
+            body.addView(
+                panelHeader(
+                    getString(R.string.shields_custom_rules),
+                    if (rules.isEmpty()) null else pluralRows(rules.size, "custom filter")
+                )
+            )
+            body.addView(
+                sheetNote(
+                    "Element-hiding lines (example.com##.ad) and network rules " +
+                        "(||tracker.com^). Gloam's zapper writes these for you; " +
+                        "exports are uBlock Origin compatible.",
+                    R.drawable.ic_shield
+                )
+            )
+            val (_, field) = GloamUi.labeledField(
+                this, "Add a filter line", "example.com##.ad-class  ·  ||tracker.com^",
+                "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+                privateWindow, mono = true
+            )
+            body.addView(field.parent as View)
+            body.addView(
+                GloamUi.primaryButton(this, getString(R.string.save), privateWindow) {
+                    val rule = featureStore.addCustomRule(field.text.toString())
+                    if (rule == null) {
+                        toast("That filter line was not recognised")
+                    } else {
+                        field.setText("")
+                        Shield.updateCustomRules(featureStore.customRules())
+                        toast("Filter saved — open tabs pick it up after a reload")
+                    }
+                    refreshActivePanel()
+                }
+            )
+            if (rules.isEmpty()) {
+                body.addView(
+                    emptyState(this, R.drawable.ic_shield, "No custom filters yet.")
+                )
+            } else {
+                for (rule in rules) {
+                    body.addView(
+                        GloamUi.listRow(
+                            this, R.drawable.ic_shield, rule, null,
+                            accentHex = accent,
+                            trailingIconRes = R.drawable.ic_trash,
+                            onTrailingClick = {
+                                featureStore.removeCustomRule(rule)
+                                Shield.updateCustomRules(featureStore.customRules())
+                                refreshActivePanel()
+                            }
+                        ) { }
+                    )
+                }
+            }
+            body.addView(
+                GloamUi.rowCard(
+                    this, R.drawable.ic_import, "Import filters from a file…",
+                    "One filter per line; comments and invalid lines are skipped.",
+                    accentHex = accent, chevron = true
+                ) { pickRulesFile() }
+            )
+            body.addView(
+                GloamUi.rowCard(
+                    this, R.drawable.ic_external, "Export as uBlock-style text…",
+                    "Saves every custom filter as a .txt list.",
+                    accentHex = accent, chevron = true
+                ) { exportRulesFile() }
+            )
+            scroll
+        }
+    }
+
+    private fun pickRulesFile() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { startActivityForResult(intent, REQUEST_IMPORT_RULES) }
+            .onFailure { toast("No file picker is available.") }
+    }
+
+    private fun exportRulesFile() {
+        val rules = featureStore.customRules()
+        if (rules.isEmpty()) {
+            toast("There are no custom filters to export yet")
+            return
+        }
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TITLE, "gloam-filters.txt")
+        }
+        runCatching { startActivityForResult(intent, REQUEST_EXPORT_RULES) }
+            .onFailure { toast("No file picker is available.") }
+    }
+
+    private fun importCustomRules(uri: Uri) {
+        val added = runCatching {
+            var count = 0
+            contentResolver.openInputStream(uri)?.bufferedReader()?.useLines { lines ->
+                for (line in lines) {
+                    if (featureStore.addCustomRule(line) != null) count++
+                }
+            }
+            count
+        }.getOrDefault(0)
+        Shield.updateCustomRules(featureStore.customRules())
+        toast(if (added > 0) "Imported $added custom filters" else "No new filters in that file")
+        refreshActivePanel()
+    }
+
+    private fun exportCustomRules(uri: Uri) {
+        val text = CustomRulesCodec.exportText(featureStore.customRules())
+        val ok = runCatching {
+            contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray(Charsets.UTF_8)) }
+            true
+        }.getOrDefault(false)
+        toast(if (ok) "Filters exported" else "Could not write that file")
+    }
+
+    // ------------------------------------------------------------ reading list
+
+    private fun showReadingList() {
+        openPanelTab(getString(R.string.reading_list), "gloam://reading") {
+            val (scroll, body) = panelScroll()
+            val items = featureStore.readingList()
+            val accent = if (privateWindow) GloamUi.PRIVATE else GloamUi.SIGNAL
+            body.addView(
+                panelHeader(
+                    getString(R.string.reading_list),
+                    if (items.isEmpty()) null else pluralRows(items.size, "saved article")
+                )
+            )
+            if (items.isEmpty()) {
+                body.addView(
+                    emptyState(this, R.drawable.ic_reader, getString(R.string.reading_empty))
+                )
+            } else {
+                for (item in items) {
+                    body.addView(
+                        GloamUi.listRow(
+                            this, R.drawable.ic_reader, item.title,
+                            listOf(
+                                ShieldDisplay.hostOf(item.url),
+                                "${item.wordCount} words",
+                                timeAgo(item.savedAt / 1000)
+                            ).joinToString(" · "),
+                            accentHex = accent,
+                            trailingIconRes = R.drawable.ic_trash,
+                            onTrailingClick = {
+                                featureStore.removeReading(item.id)
+                                refreshActivePanel()
+                            }
+                        ) { openReadingItem(item) }
+                    )
+                }
+            }
+            body.addView(sheetNote(getString(R.string.reading_note), R.drawable.ic_reader))
+            scroll
+        }
+    }
+
+    /** Renders a saved article offline in its own panel tab. */
+    private fun openReadingItem(item: ReadingItem) {
+        openPanelTab(
+            item.title.ifBlank { ShieldDisplay.hostOf(item.url) },
+            "gloam://reading/${item.id}"
+        ) {
+            val web = WebView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                setBackgroundColor(if (privateWindow) PRIVATE_BG else NORMAL_BG)
+                settings.javaScriptEnabled = false
+                loadDataWithBaseURL(
+                    HomePage.BASE_URL + "reading/",
+                    ReaderPage.html(item, featureStore.readerConfig),
+                    "text/html", "utf-8", null
+                )
+            }
+            web
+        }
+    }
+
+    // -------------------------------------------------------------- workspaces
+
+    private fun showWorkspaces() {
+        openPanelTab(getString(R.string.workspaces), "gloam://workspaces") {
+            val (scroll, body) = panelScroll()
+            val items = featureStore.workspaces()
+            val preset = featureStore.workspacePresetId
+            val accent = if (privateWindow) GloamUi.PRIVATE else GloamUi.WARNING
+            body.addView(panelHeader(getString(R.string.workspaces), getString(R.string.workspaces_sub)))
+            if (items.isEmpty()) {
+                body.addView(emptyState(this, R.drawable.ic_workspaces, getString(R.string.workspaces_empty)))
+            } else {
+                for (ws in items) {
+                    val subtitle = buildString {
+                        append(pluralRows(ws.tabs.size, "tab"))
+                        if (ws.id == preset) append(" · start preset")
+                    }
+                    body.addView(
+                        GloamUi.listRow(
+                            this, R.drawable.ic_workspaces, ws.name, subtitle,
+                            accentHex = accent,
+                            trailingIconRes = R.drawable.ic_trash,
+                            onTrailingClick = {
+                                featureStore.removeWorkspace(ws.id)
+                                refreshActivePanel()
+                            }
+                        ) {
+                            openWorkspace(ws)
+                            // Offer to make it the start preset right away.
+                            setWorkspacePresetSheet(ws)
+                        }
+                    )
+                }
+            }
+            body.addView(
+                GloamUi.primaryButton(this, getString(R.string.workspaces_save_current), privateWindow) {
+                    saveWorkspaceSheet()
+                }
+            )
+            body.addView(sheetNote(getString(R.string.workspaces_note), R.drawable.ic_workspaces))
+            scroll
+        }
+    }
+
+    private fun saveWorkspaceSheet() {
+        val (_, field) = GloamUi.labeledField(
+            this, "Workspace name", "Studio · Thesis · Client work",
+            "", InputType.TYPE_CLASS_TEXT, privateWindow
+        )
+        openSheet(
+            title = getString(R.string.workspaces_save_current),
+            footer = { footer ->
+                footer.addView(
+                    GloamUi.primaryButton(this, getString(R.string.save), privateWindow) {
+                        val name = field.text.toString().trim()
+                        if (name.isEmpty()) {
+                            toast("Name the workspace first")
+                            return@primaryButton
+                        }
+                        val webTabs = tabs.filter {
+                            !it.isPanel && it.webView != null &&
+                                it.url.startsWith("http", ignoreCase = true)
+                        }
+                        if (webTabs.isEmpty()) {
+                            toast("Open a few pages first")
+                            return@primaryButton
+                        }
+                        val now = System.currentTimeMillis()
+                        val ws = featureStore.saveWorkspace(
+                            Workspace(
+                                "", name,
+                                webTabs.map {
+                                    WorkspaceTab(it.url, it.title.ifBlank { Shield.hostOf(it.url) })
+                                },
+                                now, now
+                            )
+                        )
+                        closeSheet()
+                        toast("Workspace “${ws.name}” saved with ${ws.tabs.size} tabs")
+                        refreshActivePanel()
+                    }
+                )
+            }
+        ) { body ->
+            body.addView(field.parent as View)
+            body.addView(
+                sheetNote(
+                    "Saves the open web tabs (titles + links). Panels and the home " +
+                        "screen are not part of a workspace.",
+                    R.drawable.ic_info
+                )
+            )
+        }
+    }
+
+    private fun setWorkspacePresetSheet(ws: Workspace) {
+        openSheet(
+            title = ws.name,
+            subtitle = "Use as start preset?"
+        ) { body ->
+            body.addView(
+                sheetNote(
+                    "Open this workspace automatically each time Gloam starts fresh " +
+                        "on this device?",
+                    R.drawable.ic_workspaces
+                )
+            )
+            body.addView(
+                GloamUi.primaryButton(this, "Yes, open it on launch", privateWindow) {
+                    featureStore.workspacePresetId = ws.id
+                    closeSheet()
+                    toast("“${ws.name}” will open on launch")
+                    refreshActivePanel()
+                }
+            )
+            body.addView(
+                GloamUi.outlineButton(this, "No, just this time", privateWindow) { closeSheet() }
+            )
+        }
+    }
+
+    /** Opens a workspace: new tabs first, then the previous web tabs close. */
+    private fun openWorkspace(ws: Workspace, announce: Boolean = true) {
+        if (ws.tabs.isEmpty()) {
+            if (announce) toast("That workspace has no saved tabs")
+            return
+        }
+        val oldWebTabs = tabs.count { !it.isPanel }
+        for (t in ws.tabs) addTab(target = t.url)
+        var closed = 0
+        var i = 0
+        while (i < tabs.size && closed < oldWebTabs) {
+            if (!tabs[i].isPanel) {
+                closeTab(i)
+                closed++
+            } else {
+                i++
+            }
+        }
+        if (announce) toast("Opened workspace “${ws.name}”")
+    }
+
+    // ------------------------------------------------------------------- notes
+
+    private fun showNotes() {
+        openPanelTab(getString(R.string.notes), "gloam://notes") {
+            val (scroll, body) = panelScroll()
+            val items = featureStore.notes()
+            val accent = if (privateWindow) GloamUi.PRIVATE else GloamUi.VIOLET
+            body.addView(panelHeader(getString(R.string.notes), getString(R.string.notes_sub)))
+            val (_, field) = GloamUi.labeledField(
+                this, "New note", "Quick thought, link, address…",
+                "", InputType.TYPE_CLASS_TEXT, privateWindow
+            )
+            body.addView(field.parent as View)
+            body.addView(
+                GloamUi.primaryButton(this, getString(R.string.notes_add), privateWindow) {
+                    val text = field.text.toString()
+                    if (NoteItem.cleanText(text).isEmpty()) {
+                        toast("Write something first")
+                    } else {
+                        featureStore.addNote(text, activeTab()?.url.orEmpty())
+                        field.setText("")
+                        toast("Note saved")
+                    }
+                    refreshActivePanel()
+                }
+            )
+            if (items.isEmpty()) {
+                body.addView(emptyState(this, R.drawable.ic_notes, getString(R.string.notes_empty)))
+            } else {
+                for (n in items) {
+                    val subtitle = listOf(
+                        ShieldDisplay.hostOf(n.url).ifBlank { "Note" },
+                        timeAgo(n.updatedAt / 1000)
+                    ).joinToString(" · ")
+                    body.addView(
+                        GloamUi.listRow(
+                            this, R.drawable.ic_notes, n.text, subtitle,
+                            accentHex = accent,
+                            trailingIconRes = R.drawable.ic_trash,
+                            onTrailingClick = {
+                                featureStore.deleteNote(n.id)
+                                refreshActivePanel()
+                            }
+                        ) {
+                            if (n.url.isNotBlank()) {
+                                addTab(target = n.url)
+                            } else {
+                                editNoteSheet(n)
+                            }
+                        }
+                    )
+                }
+            }
+            body.addView(sheetNote(getString(R.string.notes_sync_note), R.drawable.ic_sync))
+            scroll
+        }
+    }
+
+    private fun editNoteSheet(note: NoteItem) {
+        val (_, field) = GloamUi.labeledField(
+            this, "Edit note", "", note.text,
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE, privateWindow
+        )
+        field.isSingleLine = false
+        field.minLines = 3
+        openSheet(
+            title = "Edit note",
+            footer = { footer ->
+                footer.addView(
+                    GloamUi.primaryButton(this, getString(R.string.save), privateWindow) {
+                        val text = field.text.toString()
+                        if (NoteItem.cleanText(text).isEmpty()) {
+                            toast("A note needs some text")
+                        } else if (featureStore.updateNote(note.id, text, note.url) != null) {
+                            closeSheet()
+                            toast("Note updated")
+                        }
+                        refreshActivePanel()
+                    }
+                )
+            }
+        ) { body ->
+            body.addView(field.parent as View)
+        }
+    }
+
+    // --------------------------------------------------------- site permissions
+
+    private fun showSitePermissions() {
+        openPanelTab(getString(R.string.site_permissions), "gloam://permissions") {
+            val (scroll, body) = panelScroll()
+            val accent = if (privateWindow) GloamUi.PRIVATE else GloamUi.BLUEPRINT
+            body.addView(
+                panelHeader(
+                    getString(R.string.site_permissions),
+                    getString(R.string.site_permissions_sub)
+                )
+            )
+            val tab = activeTab()
+            val current = tab?.takeIf {
+                !it.isPanel && !it.isHome && it.url.startsWith("http", true)
+            }
+            val host = current?.let { Shield.hostOf(it.url) }.orEmpty()
+            if (host.isNotBlank() && current != null) {
+                body.addView(sheetSection("This site"))
+                body.addView(permissionEditor(host, featureStore.permissionsFor(host, current.private)))
+            } else {
+                body.addView(sheetNote("Open a page to manage its permissions.", R.drawable.ic_info))
+            }
+            val overrides = featureStore.sitePermissions()
+            if (overrides.isNotEmpty()) {
+                body.addView(sheetSection("Saved sites"))
+                for ((savedHost, perms) in overrides) {
+                    body.addView(
+                        GloamUi.listRow(
+                            this, R.drawable.ic_settings, savedHost,
+                            permissionSummary(perms), accentHex = accent,
+                            trailingIconRes = R.drawable.ic_trash,
+                            onTrailingClick = {
+                                featureStore.clearSitePermissions(savedHost)
+                                refreshActivePanel()
+                            }
+                        ) { sitePermissionSheet(savedHost, perms) }
+                    )
+                }
+            }
+            body.addView(sheetSection("Private defaults"))
+            body.addView(
+                sheetNote(
+                    "Private tabs start from these stricter defaults unless a site " +
+                        "has its own override.",
+                    R.drawable.ic_lock
+                )
+            )
+            body.addView(permissionEditor(PRIVATE_PERM_KEY, featureStore.privateDefaults))
+            scroll
+        }
+    }
+
+    private fun sitePermissionSheet(host: String, perms: SitePermissions) {
+        openSheet(title = host, subtitle = permissionSummary(perms)) { body ->
+            body.addView(permissionEditor(host, perms))
+            body.addView(
+                GloamUi.outlineButton(this, "Reset this site to defaults", privateWindow) {
+                    featureStore.clearSitePermissions(host)
+                    closeSheet()
+                    toast("Permissions reset for $host")
+                    refreshActivePanel()
+                }
+            )
+        }
+    }
+
+    /**
+     * Six per-site switches. [host] `__private__` edits the private defaults;
+     * any other host stores an override and applies live where possible.
+     */
+    private fun permissionEditor(host: String, perms: SitePermissions): LinearLayout {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        fun add(title: String, desc: String, value: Boolean, apply: (Boolean) -> Unit) {
+            col.addView(
+                GloamUi.switchRow(this, title, desc, value, privateWindow) { apply(it) }
+            )
+        }
+        fun save(next: SitePermissions) {
+            if (host == PRIVATE_PERM_KEY) {
+                featureStore.privateDefaults = next
+            } else {
+                featureStore.setSitePermissions(host, next)
+                val tab = activeTab()
+                val web = tab?.webView
+                if (web != null && Shield.hostOf(tab.url).equals(host, ignoreCase = true)) {
+                    applySitePermissions(web, tab.url, tab.private)
+                }
+            }
+        }
+        add("JavaScript", "Run the site's scripts", perms.js) { save(perms.copy(js = it)) }
+        add("Images", "Load images and media", perms.images) { save(perms.copy(images = it)) }
+        add("Cookies", "Let the site store cookies", perms.cookies) { save(perms.copy(cookies = it)) }
+        add("Third-party cookies", "Cross-site tracking cookies", perms.thirdPartyCookies) {
+            save(perms.copy(thirdPartyCookies = it))
+        }
+        add("Pop-ups", "Allow new windows from this site", perms.popups) {
+            save(perms.copy(popups = it))
+        }
+        add("Location", "Ask before sharing your location", perms.location) {
+            save(perms.copy(location = it))
+        }
+        return col
+    }
+
+    private fun permissionSummary(p: SitePermissions): String {
+        val parts = ArrayList<String>()
+        parts.add(if (p.js) "JS on" else "JS off")
+        parts.add(if (p.images) "images on" else "images off")
+        parts.add(if (p.cookies) "cookies on" else "cookies off")
+        if (!p.thirdPartyCookies) parts.add("3rd-party off")
+        if (p.popups) parts.add("pop-ups on")
+        if (p.location) parts.add("location on")
+        return parts.joinToString(" · ")
+    }
+
+    // ----------------------------------------------------------- media sniffer
+
+    private fun showMediaSheet() {
+        val tab = activeTab()
+        val web = tab?.webView
+        if (web == null || tab.url.isBlank() || isHomeUrl(tab.url)) {
+            toast(getString(R.string.open_a_page_first))
+            return
+        }
+        toast("Scanning page for media…")
+        runCatching {
+            web.evaluateJavascript("JSON.parse(" + FeatureWeb.MEDIA_JS + ")", { result ->
+                val items = ArrayList<JSONObject>()
+                runCatching {
+                    val arr = JSONArray(result ?: "[]")
+                    for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { items.add(it) }
+                }
+                if (items.isEmpty()) {
+                    openSheet(title = getString(R.string.media_title)) { body ->
+                        body.addView(sheetNote(getString(R.string.media_none), R.drawable.ic_info))
+                    }
+                    return@evaluateJavascript
+                }
+                val isPrivate = tab.private
+                openSheet(
+                    title = getString(R.string.media_title),
+                    subtitle = pluralRows(items.size, "item found")
+                ) { body ->
+                    for (item in items.take(30)) {
+                        val url = item.optString("url")
+                        val kind = item.optString("kind").ifBlank { "media" }
+                        val name = url.substringAfterLast('/').substringBefore('?')
+                            .ifBlank { Shield.hostOf(url) }
+                        body.addView(
+                            GloamUi.listRow(
+                                this, R.drawable.ic_download, name.take(60),
+                                "$kind · ${Shield.hostOf(url)}",
+                                accentHex = if (isPrivate) GloamUi.PRIVATE else GloamUi.BLUEPRINT
+                            ) { mediaActionSheet(url, name, isPrivate) }
+                        )
+                    }
+                }
+            })
+        }.onFailure { toast("Could not scan this page") }
+    }
+
+    private fun mediaActionSheet(url: String, name: String, isPrivate: Boolean) {
+        val accent = if (isPrivate) GloamUi.PRIVATE else GloamUi.BLUEPRINT
+        openSheet(title = name.take(48), subtitle = url) { body ->
+            if (!isPrivate) {
+                body.addView(
+                    GloamUi.rowCard(
+                        this, R.drawable.ic_download, "Download with Gloam",
+                        "Pause, resume and sort into folders.",
+                        accentHex = accent, chevron = true
+                    ) {
+                        closeSheet()
+                        val task = downloads.enqueue(url, null, null, null, featureStore.downloadAutoSort)
+                        if (task == null) {
+                            toast("That link can't be downloaded directly")
+                        } else {
+                            toast("Downloading ${task.fileName}")
+                        }
+                    }
+                )
+            }
+            body.addView(
+                GloamUi.rowCard(
+                    this, R.drawable.ic_external, "Open in a new tab", null,
+                    accentHex = accent, chevron = true
+                ) {
+                    closeSheet()
+                    addTab(target = url, private = isPrivate)
+                }
+            )
+            if (isPrivate) {
+                body.addView(
+                    sheetNote(
+                        "Private media opens in a new private tab and is never " +
+                            "added to the download list.",
+                        R.drawable.ic_lock
+                    )
+                )
+            }
+        }
+    }
+
+    // ------------------------------------------------------- home customization
+
+    private fun showHomeCustomize() {
+        openPanelTab(getString(R.string.home_customize), "gloam://home") {
+            val (scroll, body) = panelScroll()
+            val cfg = featureStore.homeConfig
+            val accent = if (privateWindow) GloamUi.PRIVATE else GloamUi.BLUEPRINT
+            body.addView(
+                panelHeader(
+                    getString(R.string.home_customize),
+                    getString(R.string.home_customize_sub)
+                )
+            )
+            body.addView(sheetSection("Widgets — reorder, show or hide"))
+            for ((index, id) in cfg.widgets.withIndex()) {
+                body.addView(widgetRow(id, index, cfg))
+            }
+            body.addView(sheetSection("Quick actions on the home screen"))
+            for (id in HomeConfig.ALL_ACTIONS) {
+                val checked = id in cfg.actions
+                body.addView(
+                    GloamUi.switchRow(
+                        this, HomeConfig.ACTION_LABELS[id] ?: id, null,
+                        checked, privateWindow
+                    ) { on ->
+                        val next = cfg.actions.toMutableList()
+                        if (on) {
+                            if (id !in next) next.add(id)
+                        } else {
+                            next.remove(id)
+                        }
+                        featureStore.homeConfig = cfg.copy(actions = next)
+                    }
+                )
+            }
+            body.addView(sheetSection("Sun & blue-hour strip"))
+            val city = SunCalc.CITIES.getOrElse(cfg.cityIndex) { SunCalc.CITIES[0] }
+            body.addView(
+                GloamUi.rowCard(
+                    this, R.drawable.ic_home, city.name,
+                    "Offline sunrise, sunset and blue-hour times — no network.",
+                    accentHex = accent, chevron = true
+                ) { citySheet(cfg) }
+            )
+            scroll
+        }
+    }
+
+    private fun widgetRow(id: String, index: Int, cfg: HomeConfig): View {
+        val accent = if (privateWindow) GloamUi.PRIVATE else GloamUi.BLUEPRINT
+        val hidden = id in cfg.hidden
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.gloam_row)
+            setPadding(dp(12), dp(10), dp(8), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+            alpha = if (hidden) 0.55f else 1f
+        }
+        row.addView(GloamUi.iconBubble(this, R.drawable.ic_home, accent, 40, 19, 14).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(12) }
+        })
+        row.addView(
+            GloamUi.text(
+                this, HomeConfig.WIDGET_LABELS[id] ?: id, 13.5f, GloamUi.TEXT,
+                GloamUi.BODY_FAMILY, 600, 2
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+        )
+        row.addView(smallButton("↑", GloamUi.TEXT_SECONDARY) {
+            if (index == 0) return@smallButton
+            val next = cfg.widgets.toMutableList()
+            java.util.Collections.swap(next, index, index - 1)
+            featureStore.homeConfig = cfg.copy(widgets = next)
+            refreshActivePanel()
+        })
+        row.addView(smallButton("↓", GloamUi.TEXT_SECONDARY) {
+            if (index == cfg.widgets.lastIndex) return@smallButton
+            val next = cfg.widgets.toMutableList()
+            java.util.Collections.swap(next, index, index + 1)
+            featureStore.homeConfig = cfg.copy(widgets = next)
+            refreshActivePanel()
+        })
+        row.addView(
+            smallButton(if (hidden) "Show" else "Hide", if (hidden) GloamUi.SIGNAL else GloamUi.WARNING) {
+                val hiddenSet = cfg.hidden.toMutableSet()
+                if (hidden) hiddenSet.remove(id) else hiddenSet.add(id)
+                featureStore.homeConfig = cfg.copy(hidden = hiddenSet)
+                refreshActivePanel()
+            }
+        )
+        return row
+    }
+
+    private fun citySheet(cfg: HomeConfig) {
+        openSheet(
+            title = "Sun & blue-hour city",
+            subtitle = "Times are computed offline from latitude and longitude"
+        ) { body ->
+            for ((index, city) in SunCalc.CITIES.withIndex()) {
+                body.addView(
+                    radioRow(
+                        city.name, index == cfg.cityIndex
+                    ) {
+                        featureStore.homeConfig = cfg.copy(cityIndex = index)
+                        closeSheet()
+                        toast("Sun strip now shows ${city.name}")
+                        refreshActivePanel()
+                    }
+                )
+            }
+        }
+    }
+
+    /** Selected/unselected row used by settings and pickers. */
+    private fun radioRow(name: String, selected: Boolean, onClick: () -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            setBackgroundResource(R.drawable.gloam_row)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+            setOnClickListener { onClick() }
+        }
+        row.addView(GloamUi.text(this, name, 14f, GloamUi.TEXT, weight = 600).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        row.addView(View(this).apply {
+            setBackgroundResource(R.drawable.gloam_radio_dot)
+            isSelected = selected
+            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply {
+                marginStart = dp(12)
+            }
+        })
+        return row
+    }
+
+    // ------------------------------------------------------- toolbar & bangs
+
+    private fun showToolbarEditor() {
+        val accent = if (privateWindow) GloamUi.PRIVATE else GloamUi.BLUEPRINT
+        openSheet(
+            title = getString(R.string.toolbar_title),
+            subtitle = getString(R.string.toolbar_sub)
+        ) { body ->
+            val actions = featureStore.toolbarActions
+            for (i in 0 until 4) {
+                val id = actions.getOrNull(i) ?: ToolbarActions.DEFAULT[i]
+                body.addView(
+                    GloamUi.rowCard(
+                        this, toolbarIcon(id),
+                        "Button ${i + 1} · ${ToolbarActions.LABELS[id] ?: id}",
+                        accentHex = accent, chevron = true
+                    ) {
+                        closeSheet()
+                        pickToolbarSlot(i)
+                    }
+                )
+            }
+        }
+    }
+
+    private fun pickToolbarSlot(slot: Int) {
+        openSheet(title = "Button ${slot + 1} action") { body ->
+            val current = featureStore.toolbarActions.getOrNull(slot)
+                ?: ToolbarActions.DEFAULT[slot]
+            for (id in ToolbarActions.ALL) {
+                body.addView(
+                    radioRow(ToolbarActions.LABELS[id] ?: id, id == current) {
+                        val next = featureStore.toolbarActions.toMutableList()
+                        while (next.size <= slot) next.add(ToolbarActions.DEFAULT[next.size])
+                        next[slot] = id
+                        featureStore.toolbarActions = next
+                        applyToolbarConfig()
+                        closeSheet()
+                        toast("Toolbar updated")
+                    }
+                )
+            }
+        }
+    }
+
+    private fun showBangsEditor() {
+        openPanelTab(getString(R.string.bangs_title), "gloam://bangs") {
+            val (scroll, body) = panelScroll()
+            val accent = if (privateWindow) GloamUi.PRIVATE else GloamUi.BLUEPRINT
+            body.addView(panelHeader(getString(R.string.bangs_title), getString(R.string.bangs_sub)))
+            body.addView(sheetSection("Built-in"))
+            for (b in Bangs.BUILT_IN) body.addView(bangRow(b, false, accent))
+            val customs = featureStore.customBangs()
+            body.addView(sheetSection("Custom"))
+            if (customs.isEmpty()) {
+                body.addView(
+                    sheetNote(
+                        "Add your own bangs — then type !keyword query in the " +
+                            "address bar or the home search box.",
+                        R.drawable.ic_info
+                    )
+                )
+            }
+            for (b in customs) body.addView(bangRow(b, true, accent))
+            body.addView(
+                GloamUi.primaryButton(this, getString(R.string.bangs_add), privateWindow) {
+                    addBangSheet()
+                }
+            )
+            scroll
+        }
+    }
+
+    private fun bangRow(b: Bang, custom: Boolean, accent: String): View =
+        GloamUi.listRow(
+            this, R.drawable.ic_search, "!${b.keyword} · ${b.label}", b.search,
+            accentHex = accent,
+            trailingIconRes = if (custom) R.drawable.ic_trash else null,
+            onTrailingClick = if (custom) ({
+                featureStore.removeCustomBang(b.keyword)
+                refreshActivePanel()
+            }) else null,
+            onRowClick = { }
+        )
+
+    private fun addBangSheet() {
+        val (_, kwField) = GloamUi.labeledField(
+            this, "Keyword", "archdaily (typed as !archdaily)",
+            "", InputType.TYPE_CLASS_TEXT, privateWindow
+        )
+        val (_, labelField) = GloamUi.labeledField(
+            this, "Label", "ArchDaily search",
+            "", InputType.TYPE_CLASS_TEXT, privateWindow
+        )
+        val (_, searchField) = GloamUi.labeledField(
+            this, "Search URL", "https://example.com/search?q={q}",
+            "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+            privateWindow, mono = true
+        )
+        openSheet(
+            title = getString(R.string.bangs_add),
+            footer = { footer ->
+                footer.addView(
+                    GloamUi.primaryButton(this, getString(R.string.save), privateWindow) {
+                        val bang = featureStore.addCustomBang(
+                            kwField.text.toString(),
+                            labelField.text.toString(),
+                            searchField.text.toString()
+                        )
+                        if (bang == null) {
+                            toast("Use !keyword and a search URL containing {q} or %s")
+                        } else {
+                            closeSheet()
+                            toast("!${bang.keyword} added")
+                            refreshActivePanel()
+                        }
+                    }
+                )
+            }
+        ) { body ->
+            body.addView(kwField.parent as View)
+            body.addView(labelField.parent as View)
+            body.addView(searchField.parent as View)
+            body.addView(
+                sheetNote(
+                    "Use {q} (or %s) where the query goes. Gloam resolves " +
+                        "!keyword query from the address bar and home search.",
+                    R.drawable.ic_info
+                )
+            )
+        }
+    }
+
+    // ---------------------------------------------------- private session history
+
+    private fun showPrivateHistory() {
+        openPanelTab(
+            getString(R.string.session_history), "gloam://session"
+        ) {
+            val (scroll, body) = panelScroll()
+            body.addView(
+                panelHeader(
+                    getString(R.string.session_history),
+                    getString(R.string.session_history_sub)
+                )
+            )
+            if (sessionHistory.isEmpty()) {
+                body.addView(
+                    emptyState(this, R.drawable.ic_history, "Nothing visited in this session yet.")
+                )
+            } else {
+                for ((url, title) in sessionHistory.asReversed()) {
+                    body.addView(
+                        GloamUi.listRow(
+                            this, R.drawable.ic_history,
+                            title.ifBlank { Shield.hostOf(url) }, Shield.hostOf(url),
+                            accentHex = GloamUi.PRIVATE
+                        ) { addTab(target = url, private = true) }
+                    )
+                }
+                body.addView(
+                    GloamUi.dangerButton(this, "Clear session history") {
+                        sessionHistory.clear()
+                        refreshActivePanel()
+                    }
+                )
+            }
             scroll
         }
     }
@@ -2635,6 +4663,9 @@ open class MainActivity : Activity() {
 
         val safeName = info.apkName.ifBlank { "Gloam-update.apk" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val dest = File(filesDir, "updates/$safeName")
+        // Keep only the package being downloaded now: stale installers and
+        // partial files from earlier attempts never pile up in app storage.
+        UpdateCleanup.clearDownloads(this)
         Thread {
             try {
                 val file = UpdateClient.downloadApk(info.apkUrl, dest, info.apkSize, info.apkDigest, { pct ->
@@ -2661,18 +4692,33 @@ open class MainActivity : Activity() {
         }.start()
     }
 
+    /** True when Gloam may hand an APK to the system package installer. */
+    private fun canInstallPackages(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
+
     private fun installApk(file: File) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            !packageManager.canRequestPackageInstalls()
-        ) {
+        pendingInstallFile = file
+        if (!canInstallPackages()) {
+            awaitingInstallPermission = true
             toast(getString(R.string.update_allow_install))
             val intent = Intent(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 Uri.parse("package:$packageName")
             )
-            runCatching { startActivity(intent) }
+            runCatching { startActivity(intent) }.onFailure {
+                awaitingInstallPermission = false
+                toast("Could not open the installer settings.")
+            }
             return
         }
+        launchUpdateInstaller(file)
+    }
+
+    private fun launchUpdateInstaller(file: File) {
+        // Remember which version opened the installer. Once the system has
+        // installed the new version, the MY_PACKAGE_REPLACED receiver (or the
+        // next app start) deletes this APK automatically.
+        UpdateCleanup.markPendingInstall(this, versionNameValue, file)
         val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
@@ -2842,46 +4888,14 @@ open class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_IMPORT_FILE = 4101
+        private const val REQUEST_LOCATION = 4102
+        private const val REQUEST_IMPORT_RULES = 4103
+        private const val REQUEST_EXPORT_RULES = 4104
+
+        /** Sentinel host key used by the private-defaults permission editor. */
+        private const val PRIVATE_PERM_KEY = "__private__"
         private val NORMAL_BG = Color.parseColor(GloamUi.BG)
         private val PRIVATE_BG = Color.parseColor(GloamUi.PRIVATE_BG)
         private val PRIVATE_SURFACE = Color.parseColor(GloamUi.PRIVATE_SURFACE)
-
-        /**
-         * Reader-mode script: picks the densest text container on the page and
-         * re-renders it as a clean, single-column reading view. Text-only by
-         * design so it is safe across sites; exiting reloads the original URL.
-         */
-        private val READER_JS = """
-(function () {
-  try {
-    function esc(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
-    function textLen(el){ return (el.innerText || '').trim().length; }
-    var best = null, bestScore = 0;
-    var nodes = document.querySelectorAll('article, main, [role="main"], section, div');
-    for (var i = 0; i < nodes.length; i++) {
-      var el = nodes[i];
-      var len = textLen(el);
-      if (len < 300) continue;
-      var links = el.querySelectorAll('a').length;
-      var density = len / (links + 1);
-      if (density > bestScore) { bestScore = density; best = el; }
-    }
-    var content = best || document.body;
-    var raw = content.innerText || '';
-    var paras = raw.split(/\n+/).map(function(p){ return p.trim(); })
-                   .filter(function(p){ return p.length > 30; });
-    if (paras.length === 0) paras = [raw.trim()];
-    var title = document.title || '';
-    var bodyHtml = paras.map(function(p){ return '<p>' + esc(p) + '</p>'; }).join('');
-    document.body.innerHTML =
-      '<style>body{margin:0;background:#0F1620;color:#E8EDF3;font:17px/1.75 Georgia,serif;}' +
-      'main{max-width:680px;margin:0 auto;padding:30px 20px 70px;}' +
-      'h1{font-size:26px;line-height:1.25;margin:0 0 20px;letter-spacing:-0.02em;}' +
-      'p{margin:0 0 18px;}</style>' +
-      '<main><h1>' + esc(title) + '</h1>' + bodyHtml + '</main>';
-    window.scrollTo(0, 0);
-  } catch (e) {}
-})();
-"""
     }
 }

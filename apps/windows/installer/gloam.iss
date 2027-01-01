@@ -7,7 +7,7 @@
 ;  Build:
 ;    apps\windows\build-installer.ps1
 ;  or directly:
-;    ISCC.exe /DAppVersion=1.3.2 apps\windows\installer\gloam.iss
+;    ISCC.exe /DAppVersion=1.4.0 apps\windows\installer\gloam.iss
 ;
 ;  Design notes:
 ;   - Per-user install by default (no admin prompt); the user may choose an
@@ -23,7 +23,7 @@
 ; =============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "1.3.2"
+  #define AppVersion "1.4.0"
 #endif
 #ifndef AppBuild
   #define AppBuild "0"
@@ -111,4 +111,24 @@ Filename: "{app}\{#AppExeName}"; Flags: nowait; Check: AutoLaunchRequested
 function AutoLaunchRequested: Boolean;
 begin
   Result := ExpandConstant('{param:autolaunch|0}') = '1';
+end;
+
+// In-app updates pass /DELETEINSTALLER=1. Once installation has completed
+// successfully, a hidden cmd waits briefly for this setup process to exit and
+// then deletes the downloaded setup file ({srcexe}) so updates never leave an
+// installer copy behind. Cancelled or failed installs never reach ssDone, so
+// the installer is kept in those cases.
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if (CurStep = ssDone) and (ExpandConstant('{param:deleteinstaller|0}') = '1') then
+    Exec(
+      ExpandConstant('{cmd}'),
+      '/c ping 127.0.0.1 -n 3 >nul & del /f /q "' + ExpandConstant('{srcexe}') + '"',
+      '',
+      SW_HIDE,
+      ewNoWait,
+      ResultCode
+    );
 end;

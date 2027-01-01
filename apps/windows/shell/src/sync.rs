@@ -7,8 +7,15 @@
 //! authenticates with that device token, so the user never types the pairing
 //! code again.
 //!
-//! Only bookmarks and browsing history are exchanged. There is no account, no
-//! cloud relay and no outbound connection: data moves directly over the LAN.
+//! Protocol v1 exchanges bookmarks and browsing history. Protocol v2 (Gloam
+//! 1.4) adds two opt-in payloads: `notes` (the phone's quick-note pinboard,
+//! phone-owned so deletions propagate) and `vaultBlob` (an opaque AES-256-GCM
+//! envelope the phone encrypts with the paired device token; Windows stores
+//! and echoes it but can never decrypt it). v1 peers keep working; they simply
+//! omit the new fields, which default to empty.
+//!
+//! There is no account, no cloud relay and no outbound connection: data moves
+//! directly over the LAN.
 //!
 //! Developed by Ayush Gupta · © 2026 Ayush Gupta
 
@@ -34,16 +41,26 @@ use crate::theme::{
     normalize_bookmark_url, sanitize_bookmark_title, Bookmark, Settings, MAX_BOOKMARKS,
 };
 
-pub const SYNC_PROTOCOL: u32 = 1;
+pub const SYNC_PROTOCOL: u32 = 2;
 pub const DEFAULT_SYNC_PORT: u16 = 47_823;
 /// Length of the one-time pairing code (shown grouped as `XXXX-XXXX-XXXX`).
 pub const TOKEN_LEN: usize = 12;
 /// Length of a long-lived per-device token issued after pairing.
 pub const DEVICE_TOKEN_LEN: usize = 32;
 pub const MAX_PAIRED_DEVICES: usize = 16;
-pub const MAX_BODY_BYTES: usize = 512 * 1024;
+/// Request body cap. History (up to 2,000 entries), notes (up to 300 × 4,000
+/// chars) and the encrypted vault blob can legitimately add up to a few MB;
+/// anything larger is rejected before reading the body.
+pub const MAX_BODY_BYTES: usize = 6 * 1024 * 1024;
 pub const MAX_INCOMING_BOOKMARKS: usize = 256;
 pub const MAX_INCOMING_HISTORY: usize = 2_000;
+pub const MAX_INCOMING_NOTES: usize = 300;
+pub const MAX_STORED_NOTES: usize = 300;
+pub const MAX_NOTE_CHARS: usize = 4_000;
+pub const MAX_NOTE_URL_CHARS: usize = 2_000;
+/// Largest opaque vault envelope accepted from a paired phone. Windows only
+/// stores and echoes it; it never parses or decrypts the contents.
+pub const MAX_VAULT_BLOB_BYTES: usize = 2 * 1024 * 1024;
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const TOKEN_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -89,6 +106,17 @@ pub struct PairRequest {
     pub device_name: String,
 }
 
+/// A quick note (protocol v2). Mirrors Android's `NoteItem` JSON.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SyncNote {
+    pub id: String,
+    pub text: String,
+    /// Epoch milliseconds, set by the phone.
+    pub updated_at: u64,
+    pub url: String,
+}
+
 /// Body of `POST /api/v1/sync`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -99,6 +127,12 @@ pub struct SyncPayload {
     pub sent_at: u64,
     pub bookmarks: Vec<Bookmark>,
     pub history: Vec<HistoryEntry>,
+    /// Protocol v2: the phone's full notes list (phone-owned; replaces the
+    /// stored copy so deletions propagate). Absent in v1 bodies.
+    pub notes: Vec<SyncNote>,
+    /// Protocol v2: opaque encrypted vault envelope. Absent when vault sync
+    /// is off on the phone.
+    pub vault_blob: String,
 }
 
 /// Safe device details exposed to the Settings page (never the token).
@@ -127,6 +161,10 @@ pub struct SyncInfo {
     pub last_at: u64,
     pub last_bookmarks: u32,
     pub last_history: u32,
+    pub last_notes: u32,
+    /// True when an encrypted vault envelope from the phone is stored. The
+    /// envelope itself is never sent to the Settings page.
+    pub vault_stored: bool,
     pub error: String,
 }
 
@@ -158,6 +196,8 @@ impl SyncInfo {
             last_at: settings.sync_last_at,
             last_bookmarks: settings.sync_last_bookmarks,
             last_history: settings.sync_last_history,
+            last_notes: settings.sync_last_notes,
+            vault_stored: !settings.sync_vault_blob.is_empty(),
             error: error.unwrap_or("").to_string(),
         }
     }
@@ -333,6 +373,67 @@ pub fn merge_bookmarks(local: &mut Vec<Bookmark>, incoming: &[Bookmark]) -> usiz
         added += 1;
     }
     added
+}
+
+/// Protocols accepted from peers: v1 (bookmarks + history only) and v2 (adds
+/// notes + opaque vault blob). 0 is treated as "unspecified" and allowed, as
+/// in v1.
+fn protocol_supported(protocol: u32) -> bool {
+    protocol <= SYNC_PROTOCOL
+}
+
+/// Trim/normalize one note from a phone. Mirrors Android's `NoteItem` rules:
+/// id is alphanumeric with `-`/`_` (max 64), text is capped at 4,000 chars.
+pub fn clean_note(raw: &SyncNote) -> Option<SyncNote> {
+    let id: String = raw
+        .id
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(64)
+        .collect();
+    let text_src = raw.text.trim();
+    if id.is_empty() || text_src.is_empty() {
+        return None;
+    }
+    let text: String = text_src.chars().take(MAX_NOTE_CHARS).collect();
+    let url: String = raw
+        .url
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NOTE_URL_CHARS)
+        .collect();
+    Some(SyncNote {
+        id,
+        text,
+        updated_at: raw.updated_at,
+        url,
+    })
+}
+
+/// Clean, dedupe (newest `updatedAt` wins) and cap notes newest-first.
+pub fn clean_notes(notes: &mut Vec<SyncNote>) {
+    let mut by_id: std::collections::HashMap<String, SyncNote> = std::collections::HashMap::new();
+    for raw in notes.iter() {
+        let Some(note) = clean_note(raw) else {
+            continue;
+        };
+        match by_id.get(&note.id) {
+            Some(existing) if existing.updated_at >= note.updated_at => {}
+            _ => {
+                by_id.insert(note.id.clone(), note);
+            }
+        }
+    }
+    let mut merged: Vec<SyncNote> = by_id.into_values().collect();
+    merged.sort_by(|a, b| {
+        b.updated_at
+            .cmp(&a.updated_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    merged.truncate(MAX_STORED_NOTES);
+    *notes = merged;
 }
 
 // ---------------------------------------------------------------------------
@@ -749,11 +850,14 @@ pub fn pair_device(
     settings: &mut Settings,
     version: &str,
 ) -> Result<Value, (u16, &'static str, String)> {
-    if request.protocol != 0 && request.protocol != SYNC_PROTOCOL {
+    if !protocol_supported(request.protocol) {
         return Err((
             400,
             "unsupported_protocol",
-            format!("Unsupported sync protocol {} (expected {})", request.protocol, SYNC_PROTOCOL),
+            format!(
+                "Unsupported sync protocol {} (supported: 1-{})",
+                request.protocol, SYNC_PROTOCOL
+            ),
         ));
     }
     if settings.sync_token.len() != TOKEN_LEN || !token_matches(&settings.sync_token, &request.code) {
@@ -843,6 +947,8 @@ pub fn snapshot_response(
         "bookmarks": settings.bookmarks,
         "history": history.entries(),
         "historyTotal": history.len(),
+        "notes": settings.sync_notes,
+        "vaultBlob": settings.sync_vault_blob,
     }))
 }
 
@@ -858,11 +964,28 @@ pub fn sync_response(
     let Some(index) = device_index_for_token(settings, auth) else {
         return Err(auth_error());
     };
-    if payload.protocol != 0 && payload.protocol != SYNC_PROTOCOL {
+    if !protocol_supported(payload.protocol) {
         return Err((
             400,
             "unsupported_protocol",
-            format!("Unsupported sync protocol {} (expected {})", payload.protocol, SYNC_PROTOCOL),
+            format!(
+                "Unsupported sync protocol {} (supported: 1-{})",
+                payload.protocol, SYNC_PROTOCOL
+            ),
+        ));
+    }
+    if payload.notes.len() > MAX_INCOMING_NOTES {
+        return Err((
+            400,
+            "too_many_notes",
+            format!("At most {MAX_INCOMING_NOTES} notes per sync"),
+        ));
+    }
+    if payload.vault_blob.len() > MAX_VAULT_BLOB_BYTES {
+        return Err((
+            413,
+            "vault_too_large",
+            format!("Vault payload exceeds {MAX_VAULT_BLOB_BYTES} bytes"),
         ));
     }
     if payload.bookmarks.len() > MAX_INCOMING_BOOKMARKS {
@@ -884,7 +1007,39 @@ pub fn sync_response(
     let device_id = settings.sync_paired_devices[index].id.clone();
     let stored_name = settings.sync_paired_devices[index].name.clone();
     let added_bookmarks = merge_bookmarks(&mut settings.bookmarks, &payload.bookmarks);
+
+    // Protocol v2: the phone's note list is authoritative for the pinboard.
+    // Replacing it (rather than unioning) means a note deleted on the phone
+    // disappears here and is not echoed back to be resurrected. v1 phones
+    // never send `notes`, so their stored pinboard is left untouched.
+    let mut notes_added = 0usize;
+    let mut notes_updated = 0usize;
+    if payload.protocol >= 2 {
+        let mut incoming_notes = payload.notes.clone();
+        clean_notes(&mut incoming_notes);
+        for note in &incoming_notes {
+            match settings.sync_notes.iter().find(|existing| existing.id == note.id) {
+                None => notes_added += 1,
+                Some(existing)
+                    if existing.text != note.text
+                        || existing.url != note.url
+                        || existing.updated_at != note.updated_at =>
+                {
+                    notes_updated += 1;
+                }
+                Some(_) => {}
+            }
+        }
+        settings.sync_notes = incoming_notes;
+        // Opaque vault envelope: stored verbatim and echoed on every snapshot
+        // and sync reply. Windows never parses or decrypts it.
+        if !payload.vault_blob.trim().is_empty() {
+            settings.sync_vault_blob = payload.vault_blob.trim().to_string();
+        }
+    }
+
     settings.normalize();
+    let notes_count = settings.sync_notes.len();
     let added_history = history.merge_entries(&payload.history);
     let now = history::now_unix();
     let device_name = if stored_name.trim().is_empty() {
@@ -903,6 +1058,7 @@ pub fn sync_response(
     settings.sync_last_at = now;
     settings.sync_last_bookmarks = added_bookmarks.min(u32::MAX as usize) as u32;
     settings.sync_last_history = added_history.min(u32::MAX as usize) as u32;
+    settings.sync_last_notes = (notes_added + notes_updated).min(u32::MAX as usize) as u32;
     Ok(json!({
         "ok": true,
         "paired": true,
@@ -914,15 +1070,22 @@ pub fn sync_response(
         "received": {
             "bookmarks": payload.bookmarks.len(),
             "history": payload.history.len(),
+            "notes": payload.notes.len(),
+            "vault": !payload.vault_blob.trim().is_empty(),
             "device": device_name,
         },
         "added": {
             "bookmarks": added_bookmarks,
             "history": added_history,
+            "notes": notes_added,
+            "notesUpdated": notes_updated,
+            "notesStored": notes_count,
         },
         "bookmarks": settings.bookmarks,
         "history": history.entries(),
         "historyTotal": history.len(),
+        "notes": settings.sync_notes,
+        "vaultBlob": settings.sync_vault_blob,
     }))
 }
 
@@ -1142,6 +1305,8 @@ mod tests {
                     visited_at: 400,
                 },
             ],
+            notes: Vec::new(),
+            vault_blob: String::new(),
         };
         let value = sync_response(&token, &payload, &mut settings, &mut history, "1.1.0").unwrap();
         assert_eq!(value["ok"], true);
@@ -1177,10 +1342,20 @@ mod tests {
             .to_string();
         let mut history = History::new(10);
         let bad_protocol = SyncPayload {
-            protocol: 2,
+            protocol: SYNC_PROTOCOL + 1,
             ..SyncPayload::default()
         };
         assert!(sync_response(&token, &bad_protocol, &mut settings, &mut history, "1.1.0").is_err());
+        let bad_pair = PairRequest {
+            protocol: SYNC_PROTOCOL + 1,
+            code: generate_token(),
+            device_id: "phone-x".into(),
+            device_name: "Future Phone".into(),
+        };
+        assert_eq!(
+            pair_device(&bad_pair, &mut settings, "1.1.0").unwrap_err().1,
+            "unsupported_protocol"
+        );
 
         let too_many = SyncPayload {
             protocol: 1,
@@ -1194,5 +1369,230 @@ mod tests {
             ..SyncPayload::default()
         };
         assert!(sync_response(&token, &too_many, &mut settings, &mut history, "1.1.0").is_err());
+    }
+
+    fn paired_settings() -> (Settings, String) {
+        let mut settings = enabled_settings();
+        let pair = PairRequest {
+            protocol: SYNC_PROTOCOL,
+            code: settings.sync_token.clone(),
+            device_id: "phone-1".into(),
+            device_name: "Pixel 8".into(),
+        };
+        let token = pair_device(&pair, &mut settings, "1.4.0").unwrap()["deviceToken"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        (settings, token)
+    }
+
+    #[test]
+    fn protocol_v2_notes_and_vault_blob_round_trip() {
+        let (mut settings, token) = paired_settings();
+        let mut history = History::new(10);
+
+        // A v1 peer (older Android app) omits notes/vault: the stored pinboard
+        // must be left untouched while the response still carries it.
+        settings.sync_notes = vec![SyncNote {
+            id: "keep".into(),
+            text: "Existing note".into(),
+            updated_at: 1,
+            url: String::new(),
+        }];
+        let v1 = SyncPayload {
+            protocol: 1,
+            ..SyncPayload::default()
+        };
+        let v1_value = sync_response(&token, &v1, &mut settings, &mut history, "1.4.0").unwrap();
+        assert_eq!(settings.sync_notes.len(), 1);
+        assert_eq!(v1_value["ok"], true);
+        assert_eq!(v1_value["notes"][0]["id"], "keep");
+        assert_eq!(v1_value["received"]["vault"], false);
+
+        // A v2 push replaces the phone-owned note list (cleaned, newest first)
+        // and stores the opaque vault envelope verbatim.
+        let vault = r#"{"v":1,"kdf":"pbkdf2-sha256","iter":120000,"salt":"c2FsdA==","iv":"aXY=","ct":"Y3Q="}"#;
+        let v2 = SyncPayload {
+            protocol: 2,
+            notes: vec![
+                SyncNote {
+                    id: "n1".into(),
+                    text: "  First note  ".into(),
+                    updated_at: 200,
+                    url: "https://example.com/article".into(),
+                },
+                SyncNote {
+                    id: "n2".into(),
+                    text: "Second stale".into(),
+                    updated_at: 100,
+                    url: String::new(),
+                },
+                SyncNote {
+                    id: "n2".into(),
+                    text: "Second newer".into(),
+                    updated_at: 150,
+                    url: String::new(),
+                },
+                SyncNote {
+                    id: "bad id!!".into(),
+                    text: "Cleaned id".into(),
+                    updated_at: 50,
+                    url: String::new(),
+                },
+                SyncNote {
+                    id: "   ".into(),
+                    text: "No id".into(),
+                    updated_at: 10,
+                    url: String::new(),
+                },
+            ],
+            vault_blob: vault.to_string(),
+            ..SyncPayload::default()
+        };
+        let value = sync_response(&token, &v2, &mut settings, &mut history, "1.4.0").unwrap();
+        assert_eq!(value["ok"], true);
+        assert_eq!(settings.sync_notes.len(), 3);
+        assert_eq!(settings.sync_notes[0].id, "n1");
+        assert_eq!(settings.sync_notes[0].text, "First note");
+        assert_eq!(settings.sync_notes[1].id, "n2");
+        assert_eq!(settings.sync_notes[1].text, "Second newer");
+        assert!(settings.sync_notes.iter().any(|n| n.id == "badid"));
+        assert_eq!(settings.sync_vault_blob, vault);
+        assert_eq!(value["notes"].as_array().unwrap().len(), 3);
+        assert_eq!(value["vaultBlob"], vault);
+        assert_eq!(value["added"]["notes"], 3);
+        assert_eq!(value["added"]["notesUpdated"], 0);
+        assert_eq!(value["received"]["notes"], 5);
+        assert_eq!(value["received"]["vault"], true);
+        assert_eq!(value["received"]["device"], "Pixel 8");
+        assert_eq!(settings.sync_last_notes, 3);
+        assert_eq!(value["protocol"], 2);
+
+        // Snapshot exposes the stored notes and blob for pairing/pull.
+        let snap = snapshot_response(&token, &mut settings, &history, "1.4.0", false).unwrap();
+        assert_eq!(snap["notes"].as_array().unwrap().len(), 3);
+        assert_eq!(snap["vaultBlob"], vault);
+
+        // Deletion on the phone propagates: the next v2 push is authoritative.
+        let after_delete = SyncPayload {
+            protocol: 2,
+            notes: vec![settings.sync_notes[0].clone()],
+            vault_blob: String::new(),
+            ..SyncPayload::default()
+        };
+        let value2 =
+            sync_response(&token, &after_delete, &mut settings, &mut history, "1.4.0").unwrap();
+        assert_eq!(settings.sync_notes.len(), 1);
+        assert_eq!(value2["notes"].as_array().unwrap().len(), 1);
+        assert_eq!(value2["added"]["notes"], 0);
+        // An absent/empty vaultBlob (vault sync toggled off) keeps the old one.
+        assert_eq!(settings.sync_vault_blob, vault);
+    }
+
+    #[test]
+    fn protocol_v2_rejects_oversized_notes_and_vault() {
+        let (mut settings, token) = paired_settings();
+        let mut history = History::new(10);
+
+        let too_many_notes = SyncPayload {
+            protocol: 2,
+            notes: (0..=MAX_INCOMING_NOTES)
+                .map(|i| SyncNote {
+                    id: format!("n{i}"),
+                    text: "note".into(),
+                    updated_at: i as u64,
+                    url: String::new(),
+                })
+                .collect(),
+            ..SyncPayload::default()
+        };
+        assert_eq!(
+            sync_response(&token, &too_many_notes, &mut settings, &mut history, "1.4.0")
+                .unwrap_err()
+                .1,
+            "too_many_notes"
+        );
+
+        let too_big_vault = SyncPayload {
+            protocol: 2,
+            vault_blob: "x".repeat(MAX_VAULT_BLOB_BYTES + 1),
+            ..SyncPayload::default()
+        };
+        assert_eq!(
+            sync_response(&token, &too_big_vault, &mut settings, &mut history, "1.4.0")
+                .unwrap_err()
+                .1,
+            "vault_too_large"
+        );
+        // Nothing was stored by the rejected requests.
+        assert!(settings.sync_notes.is_empty());
+        assert!(settings.sync_vault_blob.is_empty());
+    }
+
+    #[test]
+    fn clean_notes_caps_and_is_idempotent() {
+        let mut notes: Vec<SyncNote> = (0..MAX_STORED_NOTES + 25)
+            .map(|i| SyncNote {
+                id: format!("n{i}"),
+                text: format!("Note {i}"),
+                updated_at: i as u64,
+                url: String::new(),
+            })
+            .collect();
+        notes.push(SyncNote {
+            id: "x".into(),
+            text: "   ".into(),
+            updated_at: 999,
+            url: String::new(),
+        });
+        clean_notes(&mut notes);
+        assert_eq!(notes.len(), MAX_STORED_NOTES);
+        assert_eq!(notes[0].id, format!("n{}", MAX_STORED_NOTES + 24));
+        assert!(notes.iter().all(|n| !n.text.trim().is_empty()));
+        let snapshot = notes.clone();
+        clean_notes(&mut notes);
+        assert_eq!(notes, snapshot);
+    }
+
+    #[test]
+    fn sync_payload_parses_v1_body_without_v2_fields() {
+        let body = r#"{
+            "protocol": 1,
+            "deviceId": "phone-1",
+            "deviceName": "Old Phone",
+            "sentAt": 5,
+            "bookmarks": [{"title": "ArchDaily", "url": "https://archdaily.com/"}],
+            "history": [{"url": "https://example.com/", "title": "Example", "visitedAt": 10}]
+        }"#;
+        let parsed: SyncPayload = serde_json::from_str(body).unwrap();
+        assert_eq!(parsed.protocol, 1);
+        assert!(parsed.notes.is_empty());
+        assert!(parsed.vault_blob.is_empty());
+        assert_eq!(parsed.bookmarks.len(), 1);
+        assert_eq!(parsed.history.len(), 1);
+    }
+
+    #[test]
+    fn sync_payload_parses_v2_notes_and_vault() {
+        let body = r#"{
+            "protocol": 2,
+            "deviceId": "phone-1",
+            "deviceName": "Pixel 8",
+            "sentAt": 6,
+            "bookmarks": [],
+            "history": [],
+            "notes": [
+                {"id": "n1", "text": "Remember the blue hour", "updatedAt": 1700000000000, "url": "https://example.com/"}
+            ],
+            "vaultBlob": "{\"v\":1,\"ct\":\"abc\"}"
+        }"#;
+        let parsed: SyncPayload = serde_json::from_str(body).unwrap();
+        assert_eq!(parsed.protocol, 2);
+        assert_eq!(parsed.notes.len(), 1);
+        assert_eq!(parsed.notes[0].id, "n1");
+        assert_eq!(parsed.notes[0].text, "Remember the blue hour");
+        assert_eq!(parsed.notes[0].updated_at, 1_700_000_000_000);
+        assert_eq!(parsed.notes[0].url, "https://example.com/");
+        assert_eq!(parsed.vault_blob, r#"{"v":1,"ct":"abc"}"#);
     }
 }

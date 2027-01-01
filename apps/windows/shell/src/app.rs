@@ -1118,7 +1118,18 @@ impl App {
             self.show_internal(tab_id, page);
             return;
         }
-        let url = gloam_url::resolve_input_opts(text, &self.settings.engine, self.settings.clean_urls);
+        let custom_bangs: Vec<(String, String, String)> = self
+            .settings
+            .custom_bangs
+            .iter()
+            .map(|b| (b.keyword.clone(), b.search.clone(), b.home.clone()))
+            .collect();
+        let url = gloam_url::resolve_input_with_bangs(
+            text,
+            &self.settings.engine,
+            self.settings.clean_urls,
+            &custom_bangs,
+        );
         if url.is_empty() {
             return;
         }
@@ -1551,6 +1562,7 @@ impl App {
             "calc" => self.settings.widgets.calc = enabled,
             "convert" => self.settings.widgets.convert = enabled,
             "grid" => self.settings.widgets.grid = enabled,
+            "phoneNotes" => self.settings.widgets.phone_notes = enabled,
             _ => return,
         }
         let _ = self.settings.save();
@@ -1563,6 +1575,36 @@ impl App {
         self.settings.note = note.chars().take(MAX_NOTE_CHARS).collect();
         let _ = self.settings.save();
         self.broadcast_config();
+    }
+
+    /// Add or replace a user-defined `!keyword` bang. Invalid input is ignored
+    /// and the Settings page is refreshed with the current list either way.
+    pub fn add_custom_bang(&mut self, keyword: &str, label: &str, search: &str) {
+        let Some(bang) = (theme::CustomBang {
+            keyword: keyword.to_string(),
+            label: label.to_string(),
+            search: search.to_string(),
+            home: String::new(),
+        })
+        .normalized() else {
+            self.broadcast_config();
+            return;
+        };
+        // A custom bang cannot shadow a built-in one (the built-in wins).
+        self.settings.custom_bangs.retain(|b| b.keyword != bang.keyword);
+        self.settings.custom_bangs.push(bang);
+        theme::normalize_custom_bangs(&mut self.settings.custom_bangs);
+        self.save_and_broadcast();
+    }
+
+    pub fn remove_custom_bang(&mut self, keyword: &str) {
+        let keyword = theme::normalize_bang_keyword(keyword);
+        if keyword.is_empty() {
+            return;
+        }
+        self.settings.custom_bangs.retain(|b| b.keyword != keyword);
+        theme::normalize_custom_bangs(&mut self.settings.custom_bangs);
+        self.save_and_broadcast();
     }
 
     pub fn set_bookmarks(&mut self, bookmarks: Vec<Bookmark>) {
@@ -2199,6 +2241,13 @@ impl App {
             "set-clock-24h" => self.set_bool_setting("clock-24h", flag("enabled")),
             "set-clean-urls" => self.set_bool_setting("clean-urls", flag("enabled")),
             "set-custom-filters" => self.set_custom_filters(&text_value("value")),
+            "add-custom-bang" => {
+                let keyword = text_value("keyword");
+                let label = text_value("label");
+                let search = text_value("search");
+                self.add_custom_bang(&keyword, &label, &search);
+            }
+            "remove-custom-bang" => self.remove_custom_bang(&text_value("keyword")),
             "set-history-enabled" => self.set_bool_setting("history-enabled", flag("enabled")),
             "set-restore-tabs" => self.set_bool_setting("restore-tabs", flag("enabled")),
             "set-block-popups" => self.set_bool_setting("block-popups", flag("enabled")),
@@ -2374,6 +2423,8 @@ impl App {
             clock_24h: self.settings.clock_24h,
             clean_urls: self.settings.clean_urls,
             custom_filters: self.settings.custom_filters.clone(),
+            custom_bangs: self.settings.custom_bangs.clone(),
+            sync_notes: if private { Vec::new() } else { self.settings.sync_notes.clone() },
             history_enabled: self.settings.history_enabled,
             restore_tabs: self.settings.restore_tabs,
             block_popups: self.settings.block_popups,

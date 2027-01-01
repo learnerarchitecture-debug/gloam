@@ -901,7 +901,8 @@ pub fn spawn_download(
 /// Launch the downloaded Inno Setup installer silently. The installer runs in
 /// its own process (so it survives Gloam closing), uses Restart Manager via
 /// `/CLOSEAPPLICATIONS` if Gloam still holds Gloam.exe, and relaunches Gloam
-/// via `/AUTOLAUNCH=1`.
+/// via `/AUTOLAUNCH=1`. `/DELETEINSTALLER=1` asks the installer to delete the
+/// downloaded setup file from the updates folder once installation succeeds.
 pub fn launch_installer(path: &Path) -> Result<(), String> {
     if !path.exists() {
         return Err("The downloaded installer is no longer on disk. Download the update again.".into());
@@ -913,6 +914,7 @@ pub fn launch_installer(path: &Path) -> Result<(), String> {
         .arg("/NORESTART")
         .arg("/CLOSEAPPLICATIONS")
         .arg("/AUTOLAUNCH=1")
+        .arg("/DELETEINSTALLER=1")
         .creation_flags(CREATE_NO_WINDOW);
     command
         .spawn()

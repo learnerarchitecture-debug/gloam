@@ -107,6 +107,18 @@ fn start_styles() -> &'static str {
       font-weight: 600; cursor: pointer;
     }
     .conv-swap:hover { color: var(--text, #E8EDF3); border-color: var(--accent, #7C5CFF); }
+    .phone-notes-list { display: flex; flex-direction: column; gap: 7px; max-height: 190px; overflow: auto; }
+    .phone-note {
+      border: 1px solid var(--line, #243041); background: var(--panel, #151F2C);
+      border-radius: 11px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px;
+    }
+    .phone-note-text { font-size: 12.5px; line-height: 1.45; color: var(--text, #E8EDF3); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .phone-note-meta { font-size: 11px; color: var(--muted, #7D8A99); }
+    .phone-note-link {
+      align-self: flex-start; border: 1px solid var(--line, #243041); background: transparent;
+      color: var(--blueprint, #5BA8FF); border-radius: 8px; padding: 4px 8px; font-size: 11.5px; cursor: pointer;
+    }
+    .phone-note-link:hover { border-color: var(--accent, #7C5CFF); }
     "##
 }
 
@@ -195,8 +207,17 @@ fn shared_script() -> &'static str {
           ["!detail", "Detail", "https://www.detail.de/en/"],
           ["!codes", "UpCodes", "https://up.codes/"],
           ["!bimobject", "BIMobject", "https://www.bimobject.com/en/"],
-          ["!speckle", "Speckle", "https://speckle.systems/"]
+          ["!speckle", "Speckle", "https://speckle.systems/"],
+          ["!sketchup", "SketchUp", "https://help.sketchup.com/en"],
+          ["!revit", "Revit", "https://help.autodesk.com/view/RVT/2024/ENU/"],
+          ["!autocad", "AutoCAD", "https://help.autodesk.com/view/ACD/2024/ENU/"]
         ];
+        (Array.isArray(S.customBangs) ? S.customBangs : []).forEach(function (b) {
+          if (!b || !b.keyword) return;
+          const home = b.home || String(b.search || "").replace(/\{q\}/g, "");
+          if (!home) return;
+          chips.push(["!" + b.keyword, b.label || b.keyword, home]);
+        });
         el.innerHTML = chips.map(function (chip) {
           return '<button class="bang" type="button" data-url="' + esc(chip[2]) + '" title="Open ' + esc(chip[1]) + ' — type a query in the bar for ' + esc(chip[0]) + '">' + esc(chip[0]) + " " + esc(chip[1]) + "</button>";
         }).join("");
@@ -275,6 +296,54 @@ fn shared_script() -> &'static str {
           });
         }
         if (document.activeElement !== input && input.value !== (S.note || "")) input.value = S.note || "";
+      }
+
+      function noteWhen(ms) {
+        const n = Number(ms) || 0;
+        if (!n) return "";
+        try {
+          const d = new Date(n);
+          if (isNaN(d.getTime())) return "";
+          return "Updated " + d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+        } catch (_) { return ""; }
+      }
+
+      function renderPhoneNotes() {
+        const el = document.getElementById("phone-notes-widget");
+        if (!el) return;
+        const on = !!(S.widgets && S.widgets.phoneNotes);
+        el.hidden = !on;
+        if (!on) return;
+        const notes = (Array.isArray(S.syncNotes) ? S.syncNotes : []).filter(function (n) {
+          return n && String(n.text || "").trim();
+        });
+        if (!notes.length) {
+          el.innerHTML = '<h2>Phone notes</h2>' +
+            '<div class="small">No synced notes yet. Turn on Device sync in Settings, then sync from Gloam on Android to see your quick notes here. Private tabs never sync.</div>';
+          return;
+        }
+        const shown = notes.slice(0, 6);
+        let html = '<div class="card-row"><h2>Phone notes</h2><span class="small">' + esc(String(notes.length)) + '</span></div>' +
+          '<div class="phone-notes-list">';
+        shown.forEach(function (n) {
+          const text = String(n.text || "").trim();
+          const url = String(n.url || "").trim();
+          const hasUrl = /^https?:\/\//i.test(url);
+          const when = noteWhen(n.updatedAt);
+          html += '<div class="phone-note"><div class="phone-note-text">' + esc(text) + "</div>";
+          if (hasUrl) html += '<button class="phone-note-link" type="button" data-note-url="' + esc(url) + '">Open link ↗</button>';
+          if (when) html += '<div class="phone-note-meta">' + esc(when) + "</div>";
+          html += "</div>";
+        });
+        html += "</div>";
+        if (notes.length > shown.length) {
+          html += '<div class="small">+' + esc(String(notes.length - shown.length)) + " more in Settings → Device sync</div>";
+        }
+        html += '<div class="small">Read-only on Windows · synced from your paired Android phone</div>';
+        el.innerHTML = html;
+        el.querySelectorAll("[data-note-url]").forEach(function (btn) {
+          btn.addEventListener("click", function () { post({ action: "open-new", value: btn.dataset.noteUrl }); });
+        });
       }
 
       function renderEngine() {
@@ -461,6 +530,7 @@ fn shared_script() -> &'static str {
         renderClock();
         renderShields();
         renderNote();
+        renderPhoneNotes();
         renderEngine();
         renderCalculator();
         renderConverter();
@@ -752,6 +822,7 @@ pub fn start_page(config: &PageConfig) -> String {
     out.push_str("  <article class=\"card widget\" id=\"clock-widget\"></article>\n");
     out.push_str("  <article class=\"card widget\" id=\"shields-widget\"></article>\n");
     out.push_str("  <article class=\"card widget\" id=\"note-widget\"></article>\n");
+    out.push_str("  <article class=\"card widget\" id=\"phone-notes-widget\"></article>\n");
     out.push_str("  <article class=\"card widget\" id=\"engine-widget\"></article>\n");
     out.push_str("</section>\n");
 
@@ -949,7 +1020,10 @@ fn private_script() -> &'static str {
           ["!detail", "Detail", "https://www.detail.de/en/"],
           ["!codes", "UpCodes", "https://up.codes/"],
           ["!bimobject", "BIMobject", "https://www.bimobject.com/en/"],
-          ["!speckle", "Speckle", "https://speckle.systems/"]
+          ["!speckle", "Speckle", "https://speckle.systems/"],
+          ["!sketchup", "SketchUp", "https://help.sketchup.com/en"],
+          ["!revit", "Revit", "https://help.autodesk.com/view/RVT/2024/ENU/"],
+          ["!autocad", "AutoCAD", "https://help.autodesk.com/view/ACD/2024/ENU/"]
         ];
         bangs.innerHTML = chips.map(function (chip) {
           return '<button class="bang" type="button" data-url="' + esc(chip[2]) + '" title="Open ' + esc(chip[1]) + ' privately">' + esc(chip[0]) + " " + esc(chip[1]) + "</button>";

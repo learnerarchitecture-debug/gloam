@@ -8,6 +8,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.util.Collections
 import java.util.WeakHashMap
@@ -75,6 +77,33 @@ object Shield {
     private val pageUrls: MutableMap<WebView, String> =
         Collections.synchronizedMap(WeakHashMap())
 
+    /** Per-page network block counters, keyed by top-level document URL. */
+    private class Counts { @Volatile var blocked: Int = 0 }
+    private val counts = object : LinkedHashMap<String, Counts>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Counts>?): Boolean =
+            size > 48
+    }
+
+    /** Per-site Shield overrides synced from FeatureStore. */
+    @Volatile
+    private var siteShields: Map<String, SiteShield> = emptyMap()
+
+    @Volatile
+    private var baseTexts: List<String>? = null
+    @Volatile
+    private var pendingCustomRules: List<String> = emptyList()
+    private val rebuildLock = Any()
+
+    data class PageStats(
+        val host: String,
+        val blocked: Int,
+        val hiddenRules: Int,
+        val globalEnabled: Boolean,
+        val blockingEnabled: Boolean,
+        val cosmeticEnabled: Boolean,
+        val hasSiteOverride: Boolean
+    )
+
     /** Number of network + cosmetic rules loaded from the bundled lists. */
     @Volatile
     var ruleCount: Int = 0
@@ -86,6 +115,78 @@ object Shield {
 
     fun updateEnabled(value: Boolean) {
         enabled = value
+    }
+
+    fun updateSiteShields(value: Map<String, SiteShield>) {
+        siteShields = HashMap(value)
+        synchronized(counts) { counts.clear() }
+    }
+
+    private fun siteOverride(host: String): SiteShield? {
+        val key = host.lowercase()
+        if (key.isEmpty()) return null
+        return siteShields[key]
+    }
+
+    fun isBlockingEnabledFor(host: String): Boolean {
+        if (!enabled) return false
+        val override = siteOverride(host)
+        return override?.blocking ?: true
+    }
+
+    fun isCosmeticEnabledFor(host: String): Boolean {
+        if (!enabled) return false
+        val override = siteOverride(host)
+        return override?.cosmetic ?: true
+    }
+
+    /** Reset the blocked counter when a new top-level document starts. */
+    fun beginPage(url: String) {
+        if (url.isBlank()) return
+        synchronized(counts) { counts[url] = Counts() }
+    }
+
+    private fun recordBlock(pageUrl: String) {
+        if (pageUrl.isBlank()) return
+        synchronized(counts) { counts.getOrPut(pageUrl) { Counts() }.blocked++ }
+    }
+
+    fun statsFor(web: WebView): PageStats {
+        val url = pageUrls[web].orEmpty()
+        val host = hostOf(url)
+        val override = siteOverride(host)
+        val globalOn = enabled
+        val blockingOn = globalOn && (override?.blocking ?: true)
+        val cosmeticOn = globalOn && (override?.cosmetic ?: true)
+        val blocked = synchronized(counts) { counts[url]?.blocked ?: 0 }
+        var hidden = 0
+        if (globalOn && cosmeticOn && host.isNotEmpty() && url.startsWith("http", true) &&
+            url.lowercase().contains("gloam.local").not()
+        ) {
+            hidden = countCssRules(cosmeticCss(url, url))
+        }
+        return PageStats(
+            host = host,
+            blocked = blocked,
+            hiddenRules = hidden,
+            globalEnabled = globalOn,
+            blockingEnabled = blockingOn,
+            cosmeticEnabled = cosmeticOn,
+            hasSiteOverride = override != null && !override.isEmpty
+        )
+    }
+
+    private fun countCssRules(css: String): Int {
+        if (css.isEmpty()) return 0
+        var count = 0
+        var idx = 0
+        while (true) {
+            val at = css.indexOf("{display:none", idx)
+            if (at < 0) break
+            count++
+            idx = at + 12
+        }
+        return count
     }
 
     /** Start loading the bundled filter lists in the background. Idempotent. */
@@ -100,17 +201,66 @@ object Shield {
                         app.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
                     )
                 }
-                val built = ShieldEngine.fromTexts(texts)
-                engine = built
-                ruleCount = built.ruleCount
+                baseTexts = texts
+                var attempts = 0
+                while (attempts < 3) {
+                    val rules = pendingCustomRules
+                    synchronized(rebuildLock) {
+                        val built = ShieldEngine.fromTexts(texts + rules)
+                        engine = built
+                        ruleCount = built.ruleCount
+                    }
+                    if (rules == pendingCustomRules) break
+                    attempts++
+                }
             } catch (_: Throwable) {
                 // Leave the empty engine in place: request blocking fails open
                 // rather than breaking page loads if an asset is missing.
+                if (baseTexts == null) baseTexts = emptyList()
             } finally {
                 engineReady = true
                 readyLatch.countDown()
             }
         }, "gloam-shield-init").apply {
+            priority = Thread.NORM_PRIORITY - 1
+            start()
+        }
+    }
+
+    /**
+     * Swap in user-authored filters (element-picker zappers, custom network
+     * rules). Rebuilds off the main thread; existing blocking continues with
+     * the previous engine until the new one is ready.
+     */
+    fun updateCustomRules(rules: List<String>) {
+        val snapshot = rules.toList()
+        if (snapshot == pendingCustomRules) return
+        pendingCustomRules = snapshot
+        if (!engineReady) return
+        val base = baseTexts ?: return
+        Thread({
+            try {
+                val applied = synchronized(rebuildLock) {
+                    val current = pendingCustomRules
+                    val built = ShieldEngine.fromTexts(base + current)
+                    engine = built
+                    ruleCount = built.ruleCount
+                    current
+                }
+                // If another update arrived while building, run once more.
+                if (applied != pendingCustomRules) {
+                    val latest = pendingCustomRules
+                    synchronized(rebuildLock) {
+                        if (latest == pendingCustomRules) {
+                            val built = ShieldEngine.fromTexts(base + latest)
+                            engine = built
+                            ruleCount = built.ruleCount
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }, "gloam-shield-custom").apply {
             priority = Thread.NORM_PRIORITY - 1
             start()
         }
@@ -207,6 +357,10 @@ object Shield {
 
         @JavascriptInterface
         fun css(url: String?): String = Shield.cosmeticCss(url.orEmpty(), pageUrls[web].orEmpty())
+
+        @JavascriptInterface
+        fun scriptlets(url: String?): String =
+            Shield.scriptletsJson(url.orEmpty(), pageUrls[web].orEmpty())
     }
 
     // ------------------------------------------------------------- network
@@ -227,9 +381,13 @@ object Shield {
         val lower = url.lowercase()
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
         if (isLocalUrl(lower)) return false
+        val pageHost = hostOf(if (isMainFrame) pageUrl.ifBlank { url } else pageUrl)
+        if (!isBlockingEnabledFor(pageHost)) return false
         if (!awaitReady(3500)) return false
         return try {
-            engine.shouldBlockRequest(url, pageUrl, isMainFrame, headers)
+            val blocked = engine.shouldBlockRequest(url, pageUrl, isMainFrame, headers)
+            if (blocked && !isMainFrame) recordBlock(pageUrl)
+            blocked
         } catch (_: Throwable) {
             false
         }
@@ -291,11 +449,41 @@ object Shield {
         val lower = rawUrl.lowercase()
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) return ""
         if (isLocalUrl(lower)) return ""
+        val topHost = hostOf(topUrl.ifBlank { rawUrl })
+        if (!isCosmeticEnabledFor(topHost)) return ""
         if (!awaitReady(3000)) return ""
         return try {
             engine.cosmeticCss(rawUrl, topUrl.ifBlank { null })
         } catch (_: Throwable) {
             ""
+        }
+    }
+
+    /**
+     * JSON list of `{n, a}` scriptlet invocations for the given frame URL.
+     * Exceptions (`#@#+js(...)`) and per-site/global cosmetic switches are
+     * resolved inside [ShieldEngine].
+     */
+    fun scriptletsJson(rawUrl: String, topUrl: String): String {
+        if (!enabled || rawUrl.isBlank()) return "[]"
+        val lower = rawUrl.lowercase()
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return "[]"
+        if (isLocalUrl(lower)) return "[]"
+        val topHost = hostOf(topUrl.ifBlank { rawUrl })
+        if (!isCosmeticEnabledFor(topHost)) return "[]"
+        if (!awaitReady(1800)) return "[]"
+        return try {
+            val calls = engine.scriptlets(rawUrl)
+            if (calls.isEmpty()) return "[]"
+            val arr = JSONArray()
+            for (call in calls) {
+                val args = JSONArray()
+                for (a in call.args) args.put(a)
+                arr.put(JSONObject().put("n", call.name).put("a", args))
+            }
+            arr.toString()
+        } catch (_: Throwable) {
+            "[]"
         }
     }
 
@@ -318,7 +506,11 @@ object Shield {
      * Strip tracking parameters from a URL using the same list as Gloam for
      * Windows, returning the original URL when nothing needs cleaning.
      */
-    fun cleanUrl(url: String): String = ShieldEngine.cleanUrl(url)
+    fun cleanUrl(url: String): String = try {
+        engine.cleanUrlWith(url)
+    } catch (_: Throwable) {
+        ShieldEngine.cleanUrl(url)
+    }
 
     /** Host of a URL, lowercased, for display. */
     fun hostOf(url: String): String =
