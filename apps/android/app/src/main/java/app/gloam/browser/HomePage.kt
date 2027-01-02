@@ -103,9 +103,53 @@ object HomePage {
       try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {}
     });
   });
+  var suggestBox = document.getElementById("search-suggest");
+  var suggestTimer = null;
+  function hideSuggest() {
+    if (suggestBox) { suggestBox.hidden = true; suggestBox.innerHTML = ""; }
+  }
+  function renderSuggest() {
+    var input = searchInput();
+    if (!input || !suggestBox) return;
+    var raw = (input.value || "").trim();
+    if (!raw) { hideSuggest(); return; }
+    var items = [];
+    try { items = JSON.parse(bridge() && bridge().suggest ? bridge().suggest(raw) : "[]") || []; }
+    catch (e) { items = []; }
+    if (!items.length) { hideSuggest(); return; }
+    suggestBox.innerHTML = "";
+    items.forEach(function (item) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "suggest-row" + (item.search ? " suggest-search" : "");
+      var main = document.createElement("span");
+      main.className = "suggest-label";
+      main.textContent = item.label || "";
+      var sub = document.createElement("span");
+      sub.className = "suggest-detail";
+      sub.textContent = item.detail || "";
+      btn.appendChild(main);
+      btn.appendChild(sub);
+      btn.addEventListener("click", function () {
+        hideSuggest();
+        call("openInput", item.value || raw);
+      });
+      suggestBox.appendChild(btn);
+    });
+    suggestBox.hidden = false;
+  }
+  var suggestInput = searchInput();
+  if (suggestInput) {
+    suggestInput.addEventListener("input", function () {
+      if (suggestTimer) clearTimeout(suggestTimer);
+      suggestTimer = setTimeout(renderSuggest, 60);
+    });
+    suggestInput.addEventListener("blur", function () { setTimeout(hideSuggest, 180); });
+  }
   var form = document.getElementById("search-form");
   if (form) form.addEventListener("submit", function (event) {
     event.preventDefault();
+    hideSuggest();
     var input = searchInput();
     var value = (input && input.value || "").trim();
     if (value) call("openInput", value);
@@ -665,6 +709,21 @@ h1 {
   flex: 0 0 auto; border: 0; border-radius: 11px; background: var(--accent); color: var(--accent-ink);
   font-weight: 800; font-size: 12.5px; padding: 11px 13px; min-height: 40px; white-space: nowrap;
 }
+.suggest {
+  display: flex; flex-direction: column; gap: 4px; margin-top: -6px; padding: 6px;
+  border: 1px solid var(--line); border-radius: 16px; background: var(--surface);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, .35); min-width: 0;
+}
+.suggest[hidden] { display: none; }
+.suggest-row {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; min-width: 0;
+  border: 0; border-radius: 11px; background: transparent; color: var(--text);
+  padding: 9px 11px; font-family: inherit;
+}
+.suggest-row:active { background: var(--panel); }
+.suggest-label { font-size: 13.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.suggest-detail { font-size: 11px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.suggest-search .suggest-label { color: var(--accent); }
 .bangs { display: flex; flex-wrap: wrap; gap: 7px; min-width: 0; }
 .bang {
   max-width: 100%; border: 1px solid var(--line); background: transparent; color: var(--muted);
@@ -735,10 +794,6 @@ body { background: radial-gradient(120% 55% at 12% 0%, rgba(124,92,255,.20), tra
             append(WIDGET_CSS)
             append(FEATURE_CSS)
             append("\n</style>\n</head>\n<body>\n<div class=\"grid\"></div>\n<main>\n")
-            append("<header class=\"topbar\">\n")
-            append("  <div class=\"brand\"><span class=\"brand-mark\">gloam</span><span class=\"tagline\">The quiet browser. Built for architecture.</span></div>\n")
-            append("  <span class=\"pill\">Blue Hour · New tab</span>\n")
-            append("</header>\n")
             append("<section>\n")
             append("  <div class=\"eyebrow\">New tab · $engine</div>\n")
             append("  <h1>Where are we looking today?</h1>\n")
@@ -748,6 +803,7 @@ body { background: radial-gradient(120% 55% at 12% 0%, rgba(124,92,255,.20), tra
             append("  <input id=\"search-input\" placeholder=\"Search or enter address\" aria-label=\"Search or enter address\" enterkeyhint=\"go\">\n")
             append("  <button type=\"submit\">Search</button>\n")
             append("</form>\n")
+            append("<div class=\"suggest\" id=\"search-suggest\" hidden></div>\n")
             append("<div class=\"bangs\">\n  ${bangChips(bangs)}\n</div>\n")
             append("<div class=\"actions\">\n  ${actionButtons(home.actions)}\n</div>\n")
             for (id in visibleWidgets) {
@@ -852,7 +908,6 @@ body { background: radial-gradient(120% 55% at 12% 0%, rgba(124,92,255,.20), tra
             append("""
 body { background: radial-gradient(120% 58% at 16% 0%, rgba(156,163,255,.24), transparent 64%), radial-gradient(95% 48% at 88% 0%, rgba(91,168,255,.12), transparent 62%), var(--bg); color: var(--text); }
 .grid { background-image: linear-gradient(rgba(156,163,255,.075) 1px, transparent 1px), linear-gradient(90deg, rgba(156,163,255,.075) 1px, transparent 1px); }
-.brand-mark { background: linear-gradient(120deg, var(--private), var(--accent2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .eyebrow { color: var(--private); }
 .pill {
   border-color: var(--private); background: var(--surface);
@@ -897,10 +952,6 @@ h1 { font-size: clamp(28px, 9vw, 36px); letter-spacing: -.045em; }
 footer { border-top-color: color-mix(in srgb, var(--private) 26%, var(--line)); }
 """.trimIndent())
             append("\n</style>\n</head>\n<body>\n<div class=\"grid\"></div>\n<main>\n")
-            append("<header class=\"topbar\">\n")
-            append("  <div class=\"brand\"><span class=\"brand-mark\">gloam</span><span class=\"tagline\">The quiet browser. Built for architecture.</span></div>\n")
-            append("  <span class=\"pill\">$LOCK_SVG Private window</span>\n")
-            append("</header>\n")
             append("<section class=\"hero\">\n")
             append("  <div class=\"lock\">$LOCK_SVG</div>\n")
             append("  <div class=\"eyebrow\">Private window · $engine</div>\n")
@@ -911,6 +962,7 @@ footer { border-top-color: color-mix(in srgb, var(--private) 26%, var(--line)); 
             append("  <input id=\"search-input\" placeholder=\"Search privately or enter address\" aria-label=\"Search privately or enter address\" enterkeyhint=\"go\">\n")
             append("  <button type=\"submit\">Search privately</button>\n")
             append("</form>\n")
+            append("<div class=\"suggest\" id=\"search-suggest\" hidden></div>\n")
             append("<div class=\"bangs\">\n  ${bangChips(bangs)}\n</div>\n")
             append("<section class=\"cards\" aria-label=\"Private window details\">\n")
             append("  <article class=\"card\"><h2>Not in history</h2><p>Private window visits are never recorded and never appear in history.</p></article>\n")

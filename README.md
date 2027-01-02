@@ -11,12 +11,12 @@
 [![Privacy first](https://img.shields.io/badge/Privacy-first-7C5CFF?style=for-the-badge)](#-why-gloam)
 [![No ads](https://img.shields.io/badge/No_ads-No_telemetry-FF5C7A?style=for-the-badge)](#-why-gloam)
 
-### ⬇️ Get Gloam v1.4.2
+### ⬇️ Get Gloam v1.5.0
 
-[![Download Gloam v1.4.2](https://img.shields.io/badge/Gloam_v1.4.2-Download_now-7C5CFF?style=for-the-badge&logo=github&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/tag/v1.4.2)
+[![Download Gloam v1.5.0](https://img.shields.io/badge/Gloam_v1.5.0-Download_now-7C5CFF?style=for-the-badge&logo=github&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/tag/v1.5.0)
 
-[![Windows installer](https://img.shields.io/badge/Windows-GloamSetup--1.4.2.exe-5BA8FF?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.4.2/GloamSetup-1.4.2.exe)
-[![Android APK](https://img.shields.io/badge/Android-Gloam--1.4.2.apk-3DDC97?style=for-the-badge&logo=android&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.4.2/Gloam-1.4.2.apk)
+[![Windows installer](https://img.shields.io/badge/Windows-GloamSetup--1.5.0.exe-5BA8FF?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.5.0/GloamSetup-1.5.0.exe)
+[![Android APK](https://img.shields.io/badge/Android-Gloam--1.5.0.apk-3DDC97?style=for-the-badge&logo=android&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.5.0/Gloam-1.5.0.apk)
 
 **Developed by Ayush Gupta** · © 2026 Ayush Gupta
 
@@ -26,10 +26,28 @@
 
 Gloam is a privacy-first, ad-free browser for **Windows** and **Android**, focused on the architecture field. Its long-term engine direction is a full **Chromium** fork with `adblock-rust`; the current Windows release is a native Rust/Win32 shell hosting the **Microsoft Edge WebView2** runtime (Chromium), so it is honest to call it a WebView2-based browser shell rather than a full Chromium fork.
 
-> **Status:** ✅ **v1.4.2 released** for Windows + Android · 🛡️ Download Guard on both platforms · 🪟 Windows installer code-signed (self-signed) · 🤖 Android APK release-signed · 🔄 built-in updates with the source hidden · 🔐 privacy-first, local-first, no telemetry  
+> **Status:** v1.5.0 released for Windows + Android ? passwords & Windows Hello autofill, bi-directional encrypted vault sync, clipboard + share sync, true streaming fullscreen, typing suggestions, Download Guard on both platforms, built-in updates with the source hidden, privacy-first, local-first, no telemetry  
 > 📘 Full specification: [`docs/GLOAM_SPEC.md`](docs/GLOAM_SPEC.md) · 🧭 Build status: [`docs/V1.1_ROADMAP.md`](docs/V1.1_ROADMAP.md)
 
-## ✨ What's new in v1.4.2
+## What's new in v1.5.0
+
+**Windows**
+
+- **Passwords & autofill:** a DPAPI-protected local vault (Settings ? Passwords & autofill) with import from Chrome, Edge, Brave, Firefox and spreadsheet CSV/TSV/JSON/XLSX exports. Login forms show a quiet Gloam chip; tapping it verifies you with **Windows Hello** (PIN, face or fingerprint) before the matching site's username and password are filled. The page never sees the vault, prompts are rate-limited and private tabs are never autofilled.
+- **Sync protocol v3:** the encrypted vault exchange is now **bi-directional** ? Windows decrypts the phone's envelope with the paired device token, merges logins into the local vault and sends the merged vault back, so passwords move both ways automatically. Two opt-in mirrors join it: **clipboard sync** (latest copied text, newer wins) and **share sync** (links/text shared between devices).
+- **True fullscreen for streaming sites:** HTML5 fullscreen on YouTube/Netflix hides every piece of Gloam chrome and the window frame; leaving restores the toolbar exactly.
+- **History-backed suggestions** while you type in the omnibox and on the start page, including a continue-as-search row (off in private tabs).
+- **A calmer new tab:** the branding header is gone.
+
+**Android**
+
+- **Vault sync v3:** logins and contact details exchange with Gloam on Windows both ways and merge automatically.
+- **Share target:** text/plain shares from any app land in Gloam's share inbox and can be synced to your PC (with a quiet confirmation sheet).
+- **Clipboard sync** with echo protection ? copy on the phone, paste on the PC, and back.
+- **XLSX vault import** joins the existing CSV/TSV/JSON/HTML importers.
+- **Biometric-gated autofill hardening**, history-backed suggestions with a continue row, keyboard auto-dismiss after search, chrome-free fullscreen video, and a cleaner new tab.
+
+## ✨ What's new in v1.4.2 (carried over)
 
 **🪟 Windows**
 
@@ -59,15 +77,15 @@ Both releases keep downloads **private and local**: stored only on the device, n
 
 | Platform | Download | Notes |
 |---|---|---|
-| 🪟 **Windows 10/11** (1809+, 64-bit) | [![Windows installer](https://img.shields.io/badge/Windows-GloamSetup--1.4.2.exe-5BA8FF?style=flat-square&logo=windows&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.4.2/GloamSetup-1.4.2.exe) | Release `v1.4.2` · per-user install by default, no admin prompt, Start Menu shortcut, optional desktop shortcut and uninstaller. Requires the Microsoft Edge WebView2 Runtime (included with current Windows). Self-signed code-signing certificate (see [Signing & trust](#-signing--trust)). |
-| 🤖 **Android 10+** (minSdk 29 / target 36) | [![Android APK](https://img.shields.io/badge/Android-Gloam--1.4.2.apk-3DDC97?style=flat-square&logo=android&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.4.2/Gloam-1.4.2.apk) | Release `v1.4.2` · release-signed APK (`versionCode 10`, `versionName 1.4.2`), sideload on Android 10+. The Android App Bundle (`app-release.aab`) is produced by the same build for Play distribution. |
+| 🪟 **Windows 10/11** (1809+, 64-bit) | [![Windows installer](https://img.shields.io/badge/Windows-GloamSetup--1.5.0.exe-5BA8FF?style=flat-square&logo=windows&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.5.0/GloamSetup-1.5.0.exe) | Release `v1.5.0` · per-user install by default, no admin prompt, Start Menu shortcut, optional desktop shortcut and uninstaller. Requires the Microsoft Edge WebView2 Runtime (included with current Windows). Self-signed code-signing certificate (see [Signing & trust](#-signing--trust)). |
+| 🤖 **Android 10+** (minSdk 29 / target 36) | [![Android APK](https://img.shields.io/badge/Android-Gloam--1.5.0.apk-3DDC97?style=flat-square&logo=android&logoColor=white)](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.5.0/Gloam-1.5.0.apk) | Release `v1.5.0` · release-signed APK (`versionCode 11`, `versionName 1.5.0`), sideload on Android 10+. The Android App Bundle (`app-release.aab`) is produced by the same build for Play distribution. |
 
-## 🪟 Windows v1.4
+## Windows v1.5
 
-- **Installer:** [`GloamSetup-1.4.2.exe`](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.4.2/GloamSetup-1.4.2.exe) (GitHub Release `v1.4.2`) — built locally by [`apps/windows/build-installer.ps1`](apps/windows/build-installer.ps1) into `apps/windows/installer/out/` (not committed).
+- **Installer:** [`GloamSetup-1.5.0.exe`](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.5.0/GloamSetup-1.5.0.exe) (GitHub Release `v1.5.0`) — built locally by [`apps/windows/build-installer.ps1`](apps/windows/build-installer.ps1) into `apps/windows/installer/out/` (not committed).
 - **Executable:** `target/release/Gloam.exe` — embedded icon and version metadata (Product `Gloam`, Company `Ayush Gupta`, Copyright `© 2026 Ayush Gupta`, Comments `Developed by Ayush Gupta`).
 - **Details:** [`apps/windows/README.md`](apps/windows/README.md)
-- **Scope of 1.4.2:** adds **Download Guard** — a local, offline file-type check on every download. Executables, scripts, installers, disk images and double-extension names (`invoice.pdf.exe`) ask for confirmation before downloading; archives and macro documents download freely but stay flagged as caution. Risky files keep a ⚠ badge in the Downloads hub. Nothing about the check leaves the PC, and declining a download records nothing. 1.4.1's Downloads hub and parallel multi-connection downloads carry over. Both platforms are version-bumped in lockstep so earlier installs auto-update.
+- **Scope of 1.5.0:** adds the password vault with Windows Hello autofill and browser-export import, bi-directional encrypted vault sync plus opt-in clipboard/share sync, true streaming fullscreen, typing suggestions and a cleaner new tab; Download Guard carries over. 1.4.2 added **Download Guard** — a local, offline file-type check on every download. Executables, scripts, installers, disk images and double-extension names (`invoice.pdf.exe`) ask for confirmation before downloading; archives and macro documents download freely but stay flagged as caution. Risky files keep a ⚠ badge in the Downloads hub. Nothing about the check leaves the PC, and declining a download records nothing. 1.4.1's Downloads hub and parallel multi-connection downloads carry over. Both platforms are version-bumped in lockstep so earlier installs auto-update.
 
 ### What is in Windows v1.2
 
@@ -85,16 +103,16 @@ Both releases keep downloads **private and local**: stored only on the device, n
   - **Search:** **Google (default)**, DuckDuckGo, Brave Search, Bing, Startpage, Wikipedia; architecture bangs (`!archdaily`, `!dezeen`, `!divisare`, `!codes`, `!bimobject`, `!speckle`, `!sketchup`, `!revit`, `!autocad` and more); editable **custom bangs** with `{q}` / `%s` query templates; open searches in the current tab or in a new tab.
   - **History:** filter, reopen, open in new tab, remove entries, clear all.
   - **Privacy:** Shields, custom filter rules (your own EasyList / uBlock Origin syntax rules layered on the bundled suite), URL cleaning, history recording, pop-up blocking, Global Privacy Control / Do Not Track headers, full dark mode.
-  - **Device sync:** one-time pairing between the Gloam Android app and this PC over the local network, with synced phone notes and opaque encrypted-vault storage (see [Android → Windows sync](#-android--windows-sync)).
+  - **Device sync:** one-time pairing between the Gloam Android app and this PC over the local network, with synced phone notes, the bi-directional encrypted vault exchange and the opt-in clipboard/share mirror (see [Android → Windows sync](#-android--windows-sync)).
   - **Updates:** automatic update check on startup (on by default) against Gloam's built-in update source; available releases and release history; downloads the Windows installer over HTTPS, verifies it against the published SHA-256 digest, installs silently and relaunches Gloam. The downloaded installer removes itself after a successful install (cancelled installs keep it for retry). The new-tab page shows an update card with **What's new**, **Download & install** and **Later**. The update source is never shown or linked in the app.
   - **Data:** clear browsing data (WebView2 profile + history + session), reset preferences, restore default bookmarks, clear history, reset everything.
   - **Shortcuts** and **About** pages.
-- ✍️ **Code signing:** `Gloam.exe`, `GloamSetup-1.4.2.exe` and the uninstaller are signed with the **Gloam Code Signing** certificate (see [Signing & trust](#-signing--trust)).
+- ✍️ **Code signing:** `Gloam.exe`, `GloamSetup-1.5.0.exe` and the uninstaller are signed with the **Gloam Code Signing** certificate (see [Signing & trust](#-signing--trust)).
 - 💾 **Local-first storage:** `%LOCALAPPDATA%\Gloam\settings.json`, `history.json`, `session.json` and the WebView2 profile. No telemetry.
 
 ## 🤖 Android v1.2
 
-- **APK:** [`Gloam-1.4.2.apk`](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.4.2/Gloam-1.4.2.apk) (GitHub Release `v1.4.2`, signed release build) — sideload on Android 10+ (minSdk 29 / target 36, `versionCode 10`, `versionName 1.4.2`, only third-party dependencies: official `androidx.core:core:1.13.1` for `FileProvider` and `androidx.webkit:webkit:1.17.1` for document-start script injection).
+- **APK:** [`Gloam-1.5.0.apk`](https://github.com/learnerarchitecture-debug/gloam/releases/download/v1.5.0/Gloam-1.5.0.apk) (GitHub Release `v1.5.0`, signed release build) — sideload on Android 10+ (minSdk 29 / target 36, `versionCode 11`, `versionName 1.5.0`, only third-party dependencies: official `androidx.core:core:1.13.1` for `FileProvider` and `androidx.webkit:webkit:1.17.1` for document-start script injection).
 - **v1.4 additions:** per-site Shield controls and an element picker/zapper; scriptlet (`##+js(...)`) execution from the bundled resources and `$removeparam` rewrites in the on-device engine; a reading list that keeps offline article copies; tab groups and named workspaces; a quick-notes pinboard; per-site permissions (JavaScript, images, cookies, third-party cookies, pop-ups, location); an opt-in encrypted vault sync envelope; a resumable download manager with a media sniffer; reader upgrades (font, size, theme, text-to-speech with highlighting and article archive); configurable gestures and one-hand controls; home customization with an offline sun/blue-hour strip, widget ordering and quick actions; private-tab extras (`FLAG_SECURE` toggle, in-memory private history, private download confirmation); and the expanded architecture bangs with editable custom bangs. A downloaded update APK is removed automatically once the installed version starts, and stale update files are cleared before a new download.
 - **Features:**
   - 📐 **Edge-to-edge, screen-fit UI:** the root applies real status-bar, display-cutout, navigation-bar and IME insets on Android 11+ (`setDecorFitsSystemWindows(false)` + `WindowInsets` listener) and requests insets again on rotation/config changes; the toolbar is a floating Blue Hour card with vector icons (back, forward, reload, menu) and a flexible weighted omnibox; tabs live in a full-screen **card switcher** (adaptive 1-4 column grid of rounded tab cards with tinted site previews, monograms, titles, hosts, active outline, private chips and per-card close) opened from a floating tab dock over the page, so the header carries no tab strip; dialogs use dp spacing, scroll containers and keyboard resize; local home pages use `viewport-fit=cover`, clamped typography, wrapping top bars/buttons, a responsive auto-fit bookmarks grid and narrow-screen media queries down to small split-screen widths.
@@ -105,7 +123,7 @@ Both releases keep downloads **private and local**: stored only on the device, n
   - 🌐 **Browser shell:** Blue Hour chrome, floating toolbar card, card-based tab switcher (each open tab as a card with preview, title and host; active card scrolled into view; no header tab strip), omnibox with Google-default search + architecture bangs + URL cleaning, back/forward/reload/home, bookmarks, history, Settings and About.
   - 🛡️ **Full Gloam Shield (on-device):** `ShieldEngine.kt` parses the same bundled filter suite as Windows (Gloam Base, EasyList, EasyPrivacy, uBlock Origin filters + privacy list, Peter Lowe's list) in the background at startup and enforces it on every tab, **including private tabs**. Network blocking covers host/path/wildcard/regex rules with resource types, first/third-party, `$domain=`, `$important`/`$badfilter` and `@@` exceptions; element hiding applies generic and per-site selectors with `#@#`, `$elemhide`, `$generichide` and `$specifichide` exceptions via a document-start script (with fallback), and the bundled YouTube script runs at document start on YouTube origins. Top-level navigations are only ever blocked by explicit `$document` rules (never by ordinary ad rules), so pages are not blanked; the Shields toggle in Settings pauses both network and cosmetic blocking, and per-site overrides plus the element picker refine it per host. Scriptlets (`##+js(...)`) from the bundled Brave resources and `$removeparam` query rewrites now run in the Android engine; `$redirect` stubs are not executed there. Tracking-parameter URL cleaning uses the same list as Windows (`gloam-url`).
   - 🔄 **Built-in auto-updater:** startup check plus **Check for updates** in the menu and Settings; downloads and verifies updates, then hands them to the system package installer. A manual check always shows the prompt even after **Later**. The update source is never shown. After the update is installed, the new version removes the downloaded APK automatically (the `MY_PACKAGE_REPLACED` receiver and a version check at startup both cover it); cancelling the installer keeps the file. See [Auto-update](#-auto-update).
-  - 📱 **Local-network sync client:** one-time pairing with Gloam for Windows; bookmarks, history, quick notes (phone-owned) and an opt-in opaque encrypted vault envelope over protocol v2. See [Android → Windows sync](#-android--windows-sync).
+  - 📱 **Local-network sync client:** one-time pairing with Gloam for Windows; bookmarks, history, quick notes (phone-owned), the bi-directional encrypted vault exchange and the opt-in clipboard/share mirror over protocol v3. See [Android → Windows sync](#-android--windows-sync).
 - **Signing:** signed with the **Gloam Android release key** (`CN=Gloam, O=Ayush Gupta, C=IN`, RSA 3072, SHA-384; certificate SHA-256 `25:C6:B1:A8:FF:85:5F:6E:A6:4F:A7:CB:04:C7:90:D6:75:EA:14:4A:A1:EA:28:F9:20:1A:E6:B5:3E:89:88:44`). The keystore lives **outside the repository** at `%LOCALAPPDATA%\GloamSigning\gloam-release.jks`; `apps/android/keystore.properties` (gitignored) points to it. Every future update **must be signed with the same key** or Android will reject the upgrade. Without `keystore.properties` (e.g. a fresh clone), `assembleRelease` falls back to debug signing with a warning.
 - **Build:** `cd apps\android` then `.\gradlew.bat :app:assembleRelease :app:bundleRelease` → `app/build/outputs/apk/release/app-release.apk` (R8-minified + resource-shrunk, signed) and `app/build/outputs/bundle/release/app-release.aab` (for Play). `:app:assembleDebug` builds the debug APK.
 
@@ -121,7 +139,7 @@ Both releases keep downloads **private and local**: stored only on the device, n
 | | Windows | Android |
 |---|---|---|
 | **Where to check** | Automatically at startup; manually via **menu → Check for updates** (opens Settings → Updates and checks immediately), the **Check for updates** button in Settings → Updates, or the new-tab update card | Automatically at startup (toggle in Settings); manually via **menu → Check for updates** and the **Check for updates** button in Settings |
-| **What it checks** | Public releases for a higher semantic version than the installed `1.4.2`; drafts and prereleases ignored | Published releases for a higher semantic version than the installed `versionName` (`1.4.2`); drafts/prereleases skipped; prefers an HTTPS `Gloam-*.apk` asset |
+| **What it checks** | Public releases for a higher semantic version than the installed `1.5.0`; drafts and prereleases ignored | Published releases for a higher semantic version than the installed `versionName` (`1.5.0`); drafts/prereleases skipped; prefers an HTTPS `Gloam-*.apk` asset |
 | **Verification** | File size, `MZ` executable header, and the published `sha256:` asset digest when provided | File size, `PK` package header, and the published `sha256:` asset digest when provided |
 | **Install** | Silent Inno Setup install (`/AUTOLAUNCH=1`) and relaunch; the downloaded installer deletes itself after a successful install | System package installer via `FileProvider` content URI; the downloaded APK is deleted once the new version starts |
 | **Source visibility** | Built-in constant; repository, release and download URLs are never displayed or linked anywhere in the app | Built-in constant; repository, release and download URLs are never displayed, linked or configurable in the app |
@@ -132,7 +150,7 @@ Both releases keep downloads **private and local**: stored only on the device, n
 
 **Android details:** `UpdateClient.kt` runs the same protocol against the built-in source: at startup (when enabled) it looks for a newer published release with a `Gloam-*.apk` asset and shows a minimal **Update available** prompt with the **What's new** notes; **Later** stores the dismissed release tag (hidden from automatic startup checks) while a **manual** check always shows the prompt again. The APK downloads over HTTPS (verifying size, `PK` header and the published SHA-256 digest) and is handed to the system installer via `FileProvider`. Errors never expose the update source.
 
-**Publishing a later release:** the public repository `learnerarchitecture-debug/gloam` carries the `v1.4.2` Release with the signed `GloamSetup-1.4.2.exe` and `Gloam-1.4.2.apk` assets. Publishing a later Release with a higher tag and matching `GloamSetup-*.exe` / `Gloam-*.apk` assets (plus their `sha256:` asset digests) is all that is needed for installed copies to detect and install it. Android updates must keep the same release signing key.
+**Publishing a later release:** the public repository `learnerarchitecture-debug/gloam` carries the `v1.4.2` Release with the signed `GloamSetup-1.5.0.exe` and `Gloam-1.5.0.apk` assets. Publishing a later Release with a higher tag and matching `GloamSetup-*.exe` / `Gloam-*.apk` assets (plus their `sha256:` asset digests) is all that is needed for installed copies to detect and install it. Android updates must keep the same release signing key.
 
 ## 📱 Android → Windows sync
 
@@ -143,7 +161,7 @@ Sync is **local-network only**: the PC hosts a private HTTP endpoint while *Sett
 3. Later syncs (`POST /api/v1/sync`) authenticate with that device token (`X-Gloam-Device-Token` or `Authorization: Bearer ...`) and merge **bookmarks and browsing history** both ways without deleting existing local items. The pairing code is never needed again.
 4. Re-pairing the same phone rotates its token; **New code** lets you add another device without disturbing existing ones; **Forget all paired devices** revokes every device token and issues a fresh pairing code.
 
-**Endpoints:** `GET /api/v1/ping` (unauthenticated status/protocol check), `POST /api/v1/pair` (one-time code → device token), `GET /api/v1/snapshot` (pull), `POST /api/v1/sync` (push + pull). Incoming URLs are normalized/rejected like local bookmarks, private tabs and private windows are never recorded or synced, and request bodies are capped at 6 MiB. Protocol v2 (Android v1.4) adds the phone's quick notes — phone-authoritative, so each sync replaces the PC's copy (newest wins, capped at 300) and deletions propagate; Windows shows them read-only in the **Phone notes** widget and in Settings → Device sync — and an **opt-in encrypted vault envelope**: the phone may push its AES-256-GCM vault blob, Windows stores it verbatim (up to 2 MiB) without parsing, decrypting or displaying it, and echoes it back on snapshot/sync. Autofill details are never synced in plaintext. Older v1 clients keep working: their syncs leave stored notes and vault untouched. Sync speaks plain HTTP on the local network only and is intended for trusted home/office Wi-Fi or the USB `adb reverse` path.
+**Endpoints:** `GET /api/v1/ping` (unauthenticated status/protocol check), `POST /api/v1/pair` (one-time code → device token), `GET /api/v1/snapshot` (pull), `POST /api/v1/sync` (push + pull). Incoming URLs are normalized/rejected like local bookmarks, private tabs and private windows are never recorded or synced, and request bodies are capped at 6 MiB. Protocol v2 (Android v1.4) added the phone's quick notes ? phone-authoritative, so each sync replaces the PC's copy (newest wins, capped at 300) and deletions propagate; Windows shows them read-only in the **Phone notes** widget and in Settings ? Device sync ? and the first encrypted vault envelope. **Protocol v3 (Android/Windows v1.5)** makes the vault exchange bi-directional: the phone pushes an AES-256-GCM envelope (up to 2 MiB) keyed with the paired device token, Windows decrypts it in memory, merges the logins into its DPAPI-protected vault and answers with a fresh envelope containing the merged vault, so logins move both ways automatically. Envelopes are never stored in the clear. Two opt-in v3 mirrors round it out: **clipboard sync** (latest copied text exchanged newer-wins, echoed back with self-write guards) and **share sync** (links/text shared between devices, merged additively by id and capped newest-first). Both are off by default and never involve private windows. Autofill details are never synced in plaintext. Older v1 clients keep working: their syncs leave stored notes and vault untouched. Sync speaks plain HTTP on the local network only and is intended for trusted home/office Wi-Fi or the USB `adb reverse` path.
 
 ## 🎨 Themes & design
 
@@ -163,7 +181,7 @@ Gloam's brand and UI use the **Blue Hour** palette (source of truth: `brand/toke
 
 ## 🔐 Signing & trust
 
-- **Windows:** `Gloam.exe`, `GloamSetup-1.4.2.exe` and the uninstaller are signed with the **Gloam Code Signing** certificate (`CN=Gloam Code Signing, O=Ayush Gupta, C=IN`, RSA 3072, SHA-256). It is a **self-signed** certificate (public `.cer` in [`apps/windows/signing/`](apps/windows/signing/README.md)), not a public CA certificate: it validates locally once trusted, but does not establish SmartScreen reputation on other PCs. A CA-issued certificate is on the roadmap.
+- **Windows:** `Gloam.exe`, `GloamSetup-1.5.0.exe` and the uninstaller are signed with the **Gloam Code Signing** certificate (`CN=Gloam Code Signing, O=Ayush Gupta, C=IN`, RSA 3072, SHA-256). It is a **self-signed** certificate (public `.cer` in [`apps/windows/signing/`](apps/windows/signing/README.md)), not a public CA certificate: it validates locally once trusted, but does not establish SmartScreen reputation on other PCs. A CA-issued certificate is on the roadmap.
 - **Android:** the APK/AAB are signed with the **Gloam Android release key** (`CN=Gloam, O=Ayush Gupta, C=IN`, RSA 3072, SHA-384, certificate SHA-256 `25:C6:B1:A8:FF:85:5F:6E:A6:4F:A7:CB:04:C7:90:D6:75:EA:14:4A:A1:EA:28:F9:20:1A:E6:B5:3E:89:88:44`). The private keystore is kept outside the repository (`%LOCALAPPDATA%\GloamSigning\gloam-release.jks`) and is never committed; `apps/android/keystore.properties` is gitignored. Keep the key safe — **every future update must use the same signing key** so Android accepts the upgrade.
 - **No secrets in the repository:** keystore passwords, PFX passwords and `keystore.properties` stay local; `.gitignore` protects them.
 - **No telemetry, no accounts, no ads.** Update checks and downloads are the only automatic network traffic outside normal browsing (and sync only runs when you enable it).
@@ -185,7 +203,7 @@ cargo test --offline
 powershell -ExecutionPolicy Bypass -File apps\windows\build-installer.ps1
 ```
 
-The Windows installer script syncs `brand/logo/exports/gloam.ico`, builds `Gloam.exe` in release mode with `-p gloam-windows --offline`, code-signs `Gloam.exe`, Setup and the uninstaller with the Gloam code-signing certificate (creating a self-signed one in `Cert:\CurrentUser\My` if none exists; `-TrustCertificate` also trusts it locally, `-CertThumbprint` selects a CA-issued certificate, `-SkipSign` builds unsigned), and compiles `apps/windows/installer/gloam.iss` with Inno Setup 6 to `apps/windows/installer/out/GloamSetup-1.4.2.exe`. See [`apps/windows/signing/README.md`](apps/windows/signing/README.md).
+The Windows installer script syncs `brand/logo/exports/gloam.ico`, builds `Gloam.exe` in release mode with `-p gloam-windows --offline`, code-signs `Gloam.exe`, Setup and the uninstaller with the Gloam code-signing certificate (creating a self-signed one in `Cert:\CurrentUser\My` if none exists; `-TrustCertificate` also trusts it locally, `-CertThumbprint` selects a CA-issued certificate, `-SkipSign` builds unsigned), and compiles `apps/windows/installer/gloam.iss` with Inno Setup 6 to `apps/windows/installer/out/GloamSetup-1.5.0.exe`. See [`apps/windows/signing/README.md`](apps/windows/signing/README.md).
 
 Android release build (requires JDK 21+ and the Android SDK; signing config from the local `apps/android/keystore.properties`):
 
@@ -236,7 +254,7 @@ gloam/
     brave-resources.json      # scriptlet/redirect resource bundle (MPL-2.0)
   apps/windows/
     shell/                    # Rust Win32 + WebView2 shell (package gloam-windows, bin Gloam.exe)
-    installer/                # Inno Setup 6 script + release notice -> GloamSetup-1.4.2.exe
+    installer/                # Inno Setup 6 script + release notice -> GloamSetup-1.5.0.exe
     signing/                  # Gloam Code Signing public certificate + trust notes
     build-installer.ps1       # one-command build + code-sign + installer
   apps/android/               # Android WebView browser shell: edge-to-edge UI, import hub, encrypted vault, separate private window, sync client, built-in APK auto-updater (release-signed)

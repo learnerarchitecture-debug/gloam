@@ -3,15 +3,20 @@ package app.gloam.browser
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Message
 import android.os.Handler
 import android.os.Looper
@@ -92,6 +97,8 @@ open class MainActivity : Activity() {
     private lateinit var content: FrameLayout
     private lateinit var omnibox: EditText
     private lateinit var omniboxIcon: ImageView
+    private lateinit var suggestPanel: LinearLayout
+    private var omniboxSuggestions: List<OmniboxSuggestion> = emptyList()
     private lateinit var tabDock: View
     private lateinit var tabSwitcher: View
     private lateinit var tabSwitcherScroll: ScrollView
@@ -126,11 +133,15 @@ open class MainActivity : Activity() {
     private lateinit var snack: View
     private lateinit var snackText: TextView
     private val snackHandler = Handler(Looper.getMainLooper())
+    /** Win32-style clipboard mirror listener (opt-in clipboard sync). */
+    private var clipboardListener: ClipboardManager.OnPrimaryClipChangedListener? = null
+    private var backgroundSyncPending: Runnable? = null
     private var snackHide: Runnable? = null
 
     // Fullscreen (video / Fullscreen API) — hides all chrome + system bars.
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var autofillPromptActive = false
 
     // Auto-hide bottom toolbar while scrolling down.
     private var toolbarHidden = false
@@ -172,7 +183,7 @@ open class MainActivity : Activity() {
      * tabs (Settings, History, Bookmarks, …). [webView] is null for panel tabs,
      * so every web-only operation guards on it.
      */
-    private data class Tab(
+    internal data class Tab(
         val id: Int,
         val view: View,
         val webView: WebView?,
@@ -216,6 +227,7 @@ open class MainActivity : Activity() {
         content = findViewById(R.id.content)
         omnibox = findViewById(R.id.omnibox)
         omniboxIcon = findViewById(R.id.omnibox_icon)
+        suggestPanel = findViewById(R.id.suggest_panel)
         tabDock = findViewById(R.id.tab_dock)
         tabSwitcher = findViewById(R.id.tab_switcher)
         tabSwitcherScroll = findViewById(R.id.tab_switcher_scroll)
@@ -297,8 +309,16 @@ open class MainActivity : Activity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
                 activeTab()?.let { updateNavButtons(it) }
+                refreshOmniboxSuggestions()
             }
         })
+        omnibox.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                refreshOmniboxSuggestions()
+            } else {
+                omnibox.postDelayed({ if (!omnibox.hasFocus()) hideOmniboxSuggestions() }, 180)
+            }
+        }
 
         if (privateWindow) applyPrivateChrome()
         applyPrivateSecureFlag()
@@ -316,12 +336,18 @@ open class MainActivity : Activity() {
             // Warm the encrypted vault off the main thread so page autofill is fast.
             Thread { runCatching { vault.logins(); vault.profiles() } }.start()
             maybeCheckForUpdates()
+            startClipboardWatch()
         }
+        // Share-sheet target: record shared text/plain items and offer sync.
+        handleSendIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (handleSendIntent(intent)) {
+            return
+        }
         val url = intent.data?.toString()
         if (!url.isNullOrBlank()) {
             addTab(target = url)
@@ -341,6 +367,16 @@ open class MainActivity : Activity() {
             } else if (canInstallPackages()) {
                 awaitingInstallPermission = false
                 launchUpdateInstaller(file)
+            }
+        }
+        if (!privateWindow) {
+            // Mirror any clipboard change that happened while Gloam was away.
+            recordCurrentClipboard(false)
+            // Hands-off transfer: quietly sync when the last sync is older
+            // than five minutes so vault/clipboard/shares stay current.
+            val now = System.currentTimeMillis() / 1000
+            if (prefs.isPaired && prefs.lastSyncAt in 1..(now - 300)) {
+                requestBackgroundSync()
             }
         }
     }
@@ -377,6 +413,14 @@ open class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        backgroundSyncPending?.let { snackHandler.removeCallbacks(it) }
+        backgroundSyncPending = null
+        clipboardListener?.let { listener ->
+            runCatching {
+                getSystemService(ClipboardManager::class.java)?.removePrimaryClipChangedListener(listener)
+            }
+        }
+        clipboardListener = null
         snackHandler.removeCallbacks(downloadsRefresh)
         runCatching { tts?.stop() }
         runCatching { tts?.shutdown() }
@@ -399,6 +443,10 @@ open class MainActivity : Activity() {
         }
         if (sheetOpen) {
             closeSheet()
+            return
+        }
+        if (suggestPanel.visibility == View.VISIBLE) {
+            hideOmniboxSuggestions()
             return
         }
         if (tabSwitcherShown) {
@@ -579,6 +627,11 @@ open class MainActivity : Activity() {
         customView = view
         customViewCallback = callback
         hideKeyboard()
+        hideOmniboxSuggestions()
+        if (sheetOpen) closeSheet()
+        sheetRoot.visibility = View.GONE
+        findBar.visibility = View.GONE
+        snack.visibility = View.GONE
         view.layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
@@ -599,6 +652,7 @@ open class MainActivity : Activity() {
         customViewCallback = null
         chromeRoot.visibility = View.VISIBLE
         if (!tabSwitcherShown) tabSwitcher.visibility = View.GONE
+        if (findActive) findBar.visibility = View.VISIBLE
         setSystemBarsImmersive(false)
     }
 
@@ -1069,12 +1123,44 @@ open class MainActivity : Activity() {
      */
     private inner class HomeBridge(private val tab: Tab) {
 
+        /** Suggestions for the home search field: history + a continue row. */
+        @JavascriptInterface
+        fun suggest(query: String?): String {
+            if (!tab.isHome) return "[]"
+            val q = query?.trim().orEmpty()
+            if (q.isEmpty()) return "[]"
+            val privateTab = tab.private || privateWindow
+            val history = if (privateTab) emptyList() else {
+                runCatching { store.history() }.getOrDefault(emptyList())
+            }
+            val items = runCatching { Suggestions.build(q, engineLabel(), history, 6) }
+                .getOrDefault(emptyList())
+            val arr = JSONArray()
+            for (item in items) {
+                arr.put(
+                    JSONObject()
+                        .put("label", item.label)
+                        .put("detail", item.detail)
+                        .put("value", item.value)
+                        .put("search", item.isSearch)
+                )
+            }
+            return arr.toString()
+        }
+
         @JavascriptInterface
         fun openInput(value: String?) {
             if (!tab.isHome) return
             val text = value?.trim().orEmpty()
             if (text.isEmpty()) return
-            runOnUiThread { if (tab.isHome) loadInTab(tab, resolveInput(text)) }
+            runOnUiThread {
+                if (tab.isHome) {
+                    hideKeyboard()
+                    hideOmniboxSuggestions()
+                    omnibox.clearFocus()
+                    loadInTab(tab, resolveInput(text))
+                }
+            }
         }
 
         @JavascriptInterface
@@ -1084,7 +1170,14 @@ open class MainActivity : Activity() {
             if (!target.startsWith("http://", ignoreCase = true) &&
                 !target.startsWith("https://", ignoreCase = true)
             ) return
-            runOnUiThread { if (tab.isHome) loadInTab(tab, target) }
+            runOnUiThread {
+                if (tab.isHome) {
+                    hideKeyboard()
+                    hideOmniboxSuggestions()
+                    omnibox.clearFocus()
+                    loadInTab(tab, target)
+                }
+            }
         }
 
         @JavascriptInterface
@@ -1092,6 +1185,7 @@ open class MainActivity : Activity() {
             if (!tab.isHome) return
             runOnUiThread {
                 if (!tab.isHome) return@runOnUiThread
+                hideKeyboard()
                 when (name) {
                     "bookmarks" -> showBookmarks()
                     "history" -> showHistory()
@@ -1209,6 +1303,7 @@ open class MainActivity : Activity() {
 
     private fun showTab(index: Int) {
         if (index !in tabs.indices) return
+        hideOmniboxSuggestions()
         activeIndex = index
         val tab = tabs[index]
         // Rebuild native panel content so it is always fresh when shown.
@@ -2347,6 +2442,7 @@ open class MainActivity : Activity() {
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
             val tab = tabForView(view) ?: return
             val u = url.orEmpty()
+            runCatching { view.removeJavascriptInterface("GloamAutofill") }
             if (isHomeUrl(u)) {
                 tab.isHome = true
                 tab.url = ""
@@ -2466,14 +2562,144 @@ open class MainActivity : Activity() {
     }
 
     private fun injectAutofill(tab: Tab, url: String) {
-        if (tab.isPanel || tab.private || privateWindow) return
+        val view = tab.webView ?: return
+        if (tab.isPanel || tab.private || privateWindow) {
+            runCatching { view.removeJavascriptInterface("GloamAutofill") }
+            return
+        }
+        if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+            runCatching { view.removeJavascriptInterface("GloamAutofill") }
+            return
+        }
         val host = runCatching { Uri.parse(url).host }.getOrNull().orEmpty()
         if (host.isBlank()) return
         val logins = runCatching { vault.matchingLogins(host) }.getOrDefault(emptyList())
         val profiles = runCatching { vault.profiles() }.getOrDefault(emptyList())
-        if (logins.isEmpty() && profiles.isEmpty()) return
+        if (logins.isEmpty() && profiles.isEmpty()) {
+            runCatching { view.removeJavascriptInterface("GloamAutofill") }
+            return
+        }
+        // Only labels/option ids go into the page. The credential payload stays
+        // native until biometric verification succeeds in handleAutofillRequest.
         val script = Autofill.scriptFor(url, logins, profiles) ?: return
-        runCatching { tab.webView?.evaluateJavascript(script, null) }
+        runCatching {
+            view.removeJavascriptInterface("GloamAutofill")
+            view.addJavascriptInterface(
+                Autofill.Bridge(this, tab, url, logins, profiles),
+                "GloamAutofill"
+            )
+            view.evaluateJavascript(script, null)
+        }
+    }
+
+    /**
+     * Called from the page's `GloamAutofill` bridge when the user taps a fill
+     * suggestion. Re-validates the tab/host, requires Android biometric
+     * confirmation, and only then evaluates the fill script with the selected
+     * credential. Fails closed when no biometric is enrolled/available.
+     */
+    internal fun handleAutofillRequest(
+        tab: Tab,
+        pageUrl: String,
+        logins: List<Vault.Login>,
+        profiles: List<Vault.Profile>,
+        optionId: String
+    ) {
+        if (privateWindow || tab.private || tab.isPanel) return
+        if (tabs.none { it === tab }) return
+        val view = tab.webView ?: return
+        val current = view.url.orEmpty()
+        if (!current.startsWith("http://", ignoreCase = true) &&
+            !current.startsWith("https://", ignoreCase = true)
+        ) return
+        val expectedHost = Shield.hostOf(pageUrl).lowercase().removePrefix("www.")
+        val currentHost = Shield.hostOf(current).lowercase().removePrefix("www.")
+        if (expectedHost.isBlank() || currentHost.isBlank()) return
+        if (!(currentHost == expectedHost || currentHost.endsWith(".$expectedHost") ||
+                expectedHost.endsWith(".$currentHost"))
+        ) return
+        val option = Autofill.resolve(optionId, logins, profiles) ?: return
+        if (autofillPromptActive) return
+        val status = biometricStatus()
+        if (status != BiometricManager.BIOMETRIC_SUCCESS) {
+            val message = when (status) {
+                BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED ->
+                    "Set up a biometric (fingerprint or face) in Android Settings to autofill."
+                BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE ->
+                    "This device has no biometric sensor; autofill verification is unavailable."
+                1001 ->
+                    "This device does not support biometric verification; autofill was not filled."
+                BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE ->
+                    "Biometric verification is temporarily unavailable. Try again."
+                else -> "Biometric verification is unavailable. Autofill was not filled."
+            }
+            toast(message)
+            runCatching { view.evaluateJavascript("(function(){try{var h=document.getElementById('__gloam_autofill_host__');h&&h.parentNode&&h.parentNode.removeChild(h);}catch(e){}})();", null) }
+            return
+        }
+        autofillPromptActive = true
+        val host = currentHost
+        try {
+            val prompt = BiometricPrompt.Builder(this)
+                .setTitle("Verify to autofill")
+                .setSubtitle("Confirm your identity to fill \"${option.label}\" on $host")
+                .setNegativeButton("Cancel", mainExecutor) { _, _ ->
+                    autofillPromptActive = false
+                }
+                .build()
+            prompt.authenticate(
+                CancellationSignal(),
+                mainExecutor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                        autofillPromptActive = false
+                        // Re-check the tab is still on the same site before filling.
+                        val latest = view.url.orEmpty()
+                        val latestHost = Shield.hostOf(latest).lowercase().removePrefix("www.")
+                        if (privateWindow || tab.private || tab.isPanel || tabs.none { it === tab }) return
+                        if (latestHost != currentHost && !latestHost.endsWith(".$currentHost")) return
+                        val script = Autofill.fillScript(optionId, logins, profiles) ?: return
+                        runCatching { view.evaluateJavascript(script, null) }
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                        autofillPromptActive = false
+                        runCatching {
+                            view.evaluateJavascript(
+                                "(function(){try{var h=document.getElementById('__gloam_autofill_host__');h&&h.parentNode&&h.parentNode.removeChild(h);}catch(e){}})();",
+                                null
+                            )
+                        }
+                        if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED &&
+                            errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED
+                        ) {
+                            toast("Autofill was not filled: ${errString ?: "verification failed"}")
+                        }
+                    }
+
+                    override fun onAuthenticationFailed() {
+                        // Keep the prompt open for another attempt; the system UI
+                        // already reports the failure inline.
+                    }
+                }
+            )
+        } catch (e: Exception) {
+            autofillPromptActive = false
+            toast("Biometric verification is unavailable. Autofill was not filled.")
+        }
+    }
+
+    private fun biometricStatus(): Int {
+        return runCatching {
+            val manager = getSystemService(BiometricManager::class.java)
+                ?: return 1001
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+            } else {
+                @Suppress("DEPRECATION")
+                manager.canAuthenticate()
+            }
+        }.getOrDefault(BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE)
     }
 
     private fun tabForView(view: WebView): Tab? = tabs.firstOrNull { it.webView === view }
@@ -2481,8 +2707,66 @@ open class MainActivity : Activity() {
     private fun navigateFromOmnibox() {
         val text = omnibox.text.toString().trim()
         if (text.isEmpty()) return
-        loadInActiveTab(resolveInput(text))
+        hideOmniboxSuggestions()
+        hideKeyboard()
         omnibox.clearFocus()
+        loadInActiveTab(resolveInput(text))
+    }
+
+    // ---------------------------------------------------- omnibox suggestions
+
+    /** Rebuilds the suggestion popup for the current omnibox text. */
+    private fun refreshOmniboxSuggestions() {
+        if (!::suggestPanel.isInitialized) return
+        if (customView != null || !omnibox.hasFocus() || omnibox.text.isNullOrBlank()) {
+            hideOmniboxSuggestions()
+            return
+        }
+        val query = omnibox.text.toString()
+        val tab = activeTab()
+        val privateTab = privateWindow || tab?.private == true
+        val history = if (privateTab) emptyList() else {
+            runCatching { store.history() }.getOrDefault(emptyList())
+        }
+        val items = runCatching { Suggestions.build(query, engineLabel(), history, 7) }
+            .getOrDefault(emptyList())
+        if (items.isEmpty()) {
+            hideOmniboxSuggestions()
+            return
+        }
+        omniboxSuggestions = items
+        suggestPanel.removeAllViews()
+        val accent = if (privateTab) GloamUi.PRIVATE else GloamUi.BLUEPRINT
+        for (item in items) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                isClickable = true
+                isFocusable = false
+                setBackgroundResource(R.drawable.gloam_row)
+                setPadding(dp(14), dp(9), dp(14), dp(9))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = dp(6); marginEnd = dp(6) }
+                setOnClickListener {
+                    omnibox.setText(item.value)
+                    omnibox.setSelection(omnibox.text.length)
+                    navigateFromOmnibox()
+                }
+            }
+            row.addView(GloamUi.text(this, item.label, 13.5f, GloamUi.TEXT, weight = 600, maxLines = 1))
+            row.addView(GloamUi.text(this, item.detail, 11f, if (item.isSearch) accent else GloamUi.TEXT_MUTED, maxLines = 1))
+            suggestPanel.addView(row)
+        }
+        suggestPanel.visibility = View.VISIBLE
+    }
+
+    private fun hideOmniboxSuggestions() {
+        if (::suggestPanel.isInitialized) {
+            suggestPanel.visibility = View.GONE
+            suggestPanel.removeAllViews()
+        }
+        omniboxSuggestions = emptyList()
     }
 
     private fun resolveInput(text: String): String {
@@ -2945,6 +3229,10 @@ open class MainActivity : Activity() {
                     accentHex = accent, chevron = true) { addProfileSheet() }
             )
             body.addView(
+                GloamUi.rowCard(this, R.drawable.ic_file, "${getString(R.string.import_from_file)} (CSV, XLSX, JSON, HTML)",
+                    accentHex = accent, chevron = true) { pickImportFile() }
+            )
+            body.addView(
                 GloamUi.rowCard(this, R.drawable.ic_key, getString(R.string.system_autofill_settings),
                     accentHex = accent, chevron = true) { openAutofillSettings() }
             )
@@ -3204,6 +3492,126 @@ open class MainActivity : Activity() {
         return wrap
     }
 
+    // -------------------------------------------------- share target & clipboard sync
+
+    /**
+     * Share-sheet target (Settings > share > Gloam): record text/plain shares
+     * in the local share inbox and, when paired with share sync on, push them
+     * to Gloam on Windows at the next sync. Private windows never share.
+     */
+    private fun handleSendIntent(sendIntent: Intent?): Boolean {
+        if (sendIntent == null || sendIntent.action != Intent.ACTION_SEND) return false
+        if (sendIntent.type != "text/plain") return false
+        val text = sendIntent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        val subject = sendIntent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+        if (text.isEmpty() && subject.isEmpty()) return false
+        val share = prefs.addShare(if (text.isNotEmpty()) text else subject, title = subject)
+        val canSync = prefs.isPaired && featureStore.shareSyncEnabled && !privateWindow
+        if (canSync) {
+            requestBackgroundSync()
+        }
+        val message = buildString {
+            append("Shared with Gloam")
+            if (share != null) {
+                val label = share.text.ifBlank { share.url }
+                if (label.isNotBlank()) append(": ").append(label.take(120))
+            }
+            if (canSync) {
+                append("\n\nSyncing with Gloam on Windows\u2026")
+            } else if (prefs.isPaired) {
+                append("\n\nTurn on Share sync in Settings > Sync to send it to your PC.")
+            }
+        }
+        sheetRoot.post {
+            openSheet(title = getString(R.string.share_received_title)) { body ->
+                body.addView(sheetNote(message.trim(), R.drawable.ic_check, GloamUi.SIGNAL))
+                val target = share?.url?.takeIf { it.isNotBlank() }
+                if (target != null) {
+                    body.addView(
+                        GloamUi.primaryButton(this, getString(R.string.share_open_link), privateWindow) {
+                            closeSheet()
+                            addTab(target = target)
+                        }
+                    )
+                }
+            }
+        }
+        return true
+    }
+
+    /** Register the clipboard listener (normal windows only). */
+    private fun startClipboardWatch() {
+        if (privateWindow || clipboardListener != null) return
+        runCatching {
+            val manager = getSystemService(ClipboardManager::class.java) ?: return
+            val listener = ClipboardManager.OnPrimaryClipChangedListener {
+                recordCurrentClipboard(true)
+            }
+            clipboardListener = listener
+            manager.addPrimaryClipChangedListener(listener)
+        }
+    }
+
+    /**
+     * Mirror the current clipboard into the sync payload (opt-in). Echoes of
+     * text applied from the phone are ignored because it already equals the
+     * stored text. Android only lets a focused app read the clipboard, so
+     * this runs while Gloam is in the foreground.
+     */
+    private fun recordCurrentClipboard(triggerSync: Boolean) {
+        if (privateWindow || !featureStore.clipboardSyncEnabled) return
+        val manager = runCatching { getSystemService(ClipboardManager::class.java) }.getOrNull() ?: return
+        val text = runCatching {
+            val clip = manager.primaryClip
+            clip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+        }.getOrDefault("")
+        val clean = text.take(16_000)
+        if (clean.isEmpty() || clean == prefs.clipboardText) return
+        prefs.clipboardText = clean
+        prefs.clipboardAt = System.currentTimeMillis()
+        if (triggerSync) requestBackgroundSync()
+    }
+
+    /**
+     * Apply clipboard text received from Windows: store it and put it on the
+     * device clipboard (the listener ignores the echo). Returns true when the
+     * clipboard was updated. Private windows are never involved.
+     */
+    private fun applyRemoteClipboard(text: String, updatedAt: Long, sourceName: String): Boolean {
+        if (privateWindow || !featureStore.clipboardSyncEnabled) return false
+        val clean = text.take(16_000)
+        if (clean.isEmpty() || clean == prefs.clipboardText) return false
+        if (updatedAt in 1..prefs.clipboardAt) return false
+        prefs.clipboardText = clean
+        prefs.clipboardAt = updatedAt
+        runOnUiThread {
+            runCatching {
+                getSystemService(ClipboardManager::class.java)
+                    ?.setPrimaryClip(ClipData.newPlainText("Gloam", clean))
+            }
+            toast("Clipboard updated from $sourceName")
+        }
+        return true
+    }
+
+    /**
+     * Quietly sync with the paired Windows PC after a local change (clipboard
+     * copy, share, resume). Debounced so bursts coalesce into one request;
+     * manual "Sync now" stays available in the sync panel.
+     */
+    private fun requestBackgroundSync() {
+        if (privateWindow || !prefs.isPaired) return
+        val host = prefs.serverHost
+        if (host.isBlank()) return
+        backgroundSyncPending?.let { snackHandler.removeCallbacks(it) }
+        val pending = Runnable {
+            backgroundSyncPending = null
+            syncNow(host, prefs.serverPort.toString(), silent = true)
+        }
+        backgroundSyncPending = pending
+        snackHandler.postDelayed(pending, 1500)
+    }
+
     // ------------------------------------------------------------------ sync
 
     private fun showSync() {
@@ -3228,6 +3636,79 @@ open class MainActivity : Activity() {
                         getString(R.string.sync_vault_desc),
                         featureStore.vaultSyncEnabled, priv
                     ) { featureStore.vaultSyncEnabled = it }
+                )
+                body.addView(
+                    GloamUi.switchRow(
+                        this, getString(R.string.sync_clipboard_title),
+                        getString(R.string.sync_clipboard_desc),
+                        featureStore.clipboardSyncEnabled, priv
+                    ) {
+                        featureStore.clipboardSyncEnabled = it
+                        if (it) recordCurrentClipboard(false)
+                    }
+                )
+                body.addView(
+                    GloamUi.switchRow(
+                        this, getString(R.string.sync_shares_title),
+                        getString(R.string.sync_shares_desc),
+                        featureStore.shareSyncEnabled, priv
+                    ) { featureStore.shareSyncEnabled = it }
+                )
+                // Shared links/text inbox (additive by id, newest first).
+                body.addView(sheetSection(getString(R.string.shares_title)))
+                val shares = prefs.shares()
+                if (shares.isEmpty()) {
+                    body.addView(sheetNote(getString(R.string.shares_empty), R.drawable.ic_info))
+                } else {
+                    val shareAccent = if (priv) GloamUi.PRIVATE else GloamUi.BLUEPRINT
+                    for (share in shares.take(20)) {
+                        val title = share.title.ifBlank { share.text.ifBlank { share.url } }
+                        val rawDetail = if (share.url.isNotEmpty() && share.url != share.text) share.url else share.text
+                        val detail = if (rawDetail.length > 90) rawDetail.take(87) + "\u2026" else rawDetail
+                        body.addView(
+                            GloamUi.listRow(
+                                this, R.drawable.ic_external,
+                                title, detail,
+                                accentHex = shareAccent,
+                                trailingIconRes = R.drawable.ic_trash,
+                                onTrailingClick = {
+                                    prefs.removeShare(share.id)
+                                    refreshActivePanel()
+                                }
+                            ) {
+                                val target = share.url.ifBlank { share.text }
+                                if (target.startsWith("http://") || target.startsWith("https://")) {
+                                    addTab(target = target)
+                                } else {
+                                    runCatching {
+                                        getSystemService(ClipboardManager::class.java)
+                                            ?.setPrimaryClip(ClipData.newPlainText("Gloam", target))
+                                    }
+                                    toast(getString(R.string.share_copied_toast))
+                                }
+                            }
+                        )
+                    }
+                }
+                val (_, shareField) = GloamUi.labeledField(
+                    this, getString(R.string.share_hint), getString(R.string.share_hint),
+                    "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI, priv
+                )
+                body.addView(shareField.parent as View)
+                body.addView(
+                    GloamUi.primaryButton(this, getString(R.string.share_send), priv) {
+                        val text = shareField.text.toString().trim()
+                        if (text.isEmpty()) {
+                            toast("Type something to share first")
+                        } else {
+                            prefs.addShare(text)
+                            shareField.setText("")
+                            val queued = prefs.isPaired && featureStore.shareSyncEnabled
+                            toast(if (queued) "Queued for the next sync" else "Saved to your shares")
+                            refreshActivePanel()
+                            if (queued) requestBackgroundSync()
+                        }
+                    }
                 )
                 body.addView(
                     sheetNote(
@@ -3304,6 +3785,11 @@ open class MainActivity : Activity() {
                 if (snapshot.vaultBlob.isNotBlank() && featureStore.vaultSyncEnabled) {
                     vaultMessage = mergeVaultBlob(snapshot.vaultBlob)
                 }
+                val addedShares = if (featureStore.shareSyncEnabled) prefs.mergeShares(snapshot.shares) else 0
+                applyRemoteClipboard(
+                    snapshot.clipboardText, snapshot.clipboardAt,
+                    result.serverName.ifBlank { host }
+                )
                 runOnUiThread {
                     toast("Paired with ${result.serverName.ifBlank { host }}")
                     if (addedBm + addedH > 0) {
@@ -3313,6 +3799,7 @@ open class MainActivity : Activity() {
                         toast("Notes: ${noteResult.added} new · ${noteResult.updated} updated")
                     }
                     if (vaultMessage.isNotEmpty()) toast(vaultMessage)
+                    if (addedShares > 0) toast("$addedShares shares pulled from Windows")
                     refreshActivePanel()
                 }
             } catch (e: SyncClient.SyncException) {
@@ -3321,10 +3808,10 @@ open class MainActivity : Activity() {
         }.start()
     }
 
-    private fun syncNow(host: String, portText: String) {
+    private fun syncNow(host: String, portText: String, silent: Boolean = false) {
         val port = portText.toIntOrNull() ?: prefs.serverPort
         if (!prefs.isPaired) {
-            toast("Pair first with the code shown in Gloam on Windows")
+            if (!silent) toast("Pair first with the code shown in Gloam on Windows")
             return
         }
         val deviceName = prefs.deviceName.ifBlank { Build.MODEL ?: "Android device" }
@@ -3340,9 +3827,11 @@ open class MainActivity : Activity() {
                         VaultCrypto.encrypt(vault.exportJson(), prefs.deviceToken)
                     }.getOrNull()
                 } else null
+                val clipboardText = if (featureStore.clipboardSyncEnabled) prefs.clipboardText else null
+                val sharesToSend = if (featureStore.shareSyncEnabled) prefs.shares().take(100) else emptyList()
                 val result = SyncClient.sync(
                     host, port, prefs.deviceToken, prefs.deviceId, deviceName,
-                    bookmarks, history, notes, vaultBlob
+                    bookmarks, history, notes, vaultBlob, clipboardText, prefs.clipboardAt, sharesToSend
                 )
                 val (addedBm, addedH) = store.mergeRemote(result.bookmarks, result.history)
                 val noteResult = featureStore.mergeNotes(result.notes)
@@ -3358,7 +3847,15 @@ open class MainActivity : Activity() {
                 if (result.vaultBlob.isNotBlank() && featureStore.vaultSyncEnabled) {
                     vaultMessage = mergeVaultBlob(result.vaultBlob)
                 }
+                val addedShares = if (featureStore.shareSyncEnabled) prefs.mergeShares(result.shares) else 0
+                val clipboardApplied = applyRemoteClipboard(
+                    result.clipboardText, result.clipboardAt,
+                    result.deviceName.ifBlank { "Windows" }
+                )
                 runOnUiThread {
+                    if (!silent || addedShares > 0 || vaultMessage.isNotEmpty() ||
+                        clipboardApplied || result.addedVaultLogins > 0
+                    ) {
                     toast(
                         getString(
                             R.string.sync_result,
@@ -3366,14 +3863,18 @@ open class MainActivity : Activity() {
                             result.receivedBookmarks, result.receivedHistory
                         )
                     )
+                    }
                     if (noteResult.added + noteResult.updated > 0) {
                         toast("Notes: ${noteResult.added} new · ${noteResult.updated} updated")
                     }
                     if (vaultMessage.isNotEmpty()) toast(vaultMessage)
+                    if (addedShares > 0) {
+                        toast("$addedShares new share" + (if (addedShares == 1) "" else "s") + " from Windows")
+                    }
                     refreshActivePanel()
                 }
             } catch (e: SyncClient.SyncException) {
-                runOnUiThread { toast(e.message ?: "Sync failed") }
+                if (!silent) runOnUiThread { toast(e.message ?: "Sync failed") }
             }
         }.start()
     }

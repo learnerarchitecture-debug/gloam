@@ -7,7 +7,7 @@
 ;  Build:
 ;    apps\windows\build-installer.ps1
 ;  or directly:
-;    ISCC.exe /DAppVersion=1.4.2 apps\windows\installer\gloam.iss
+;    ISCC.exe /DAppVersion=1.5.0 apps\windows\installer\gloam.iss
 ;
 ;  Design notes:
 ;   - Per-user install by default (no admin prompt); the user may choose an
@@ -23,7 +23,7 @@
 ; =============================================================================
 
 #ifndef AppVersion
-  #define AppVersion "1.4.2"
+  #define AppVersion "1.5.0"
 #endif
 #ifndef AppBuild
   #define AppBuild "0"

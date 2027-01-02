@@ -122,7 +122,7 @@ impl App {
 
         let tab_h = s(38);
         let tool_h = s(48);
-        let content_top = tab_h + tool_h;
+        let content_top = if self.fullscreen { 0 } else { tab_h + tool_h };
 
         let gap = s(4);
         let plus = s(30);
@@ -239,6 +239,9 @@ impl App {
     }
 
     pub fn paint(&self, hdc: HDC) {
+        if self.fullscreen {
+            return;
+        }
         let layout = self.layout();
         let pal = self.chrome_palette();
         let s = |v: i32| ((v as f32) * self.scale).round() as i32;
@@ -453,6 +456,109 @@ impl App {
             let _ = DeleteObject(f_icon.into());
             let _ = DeleteObject(f_icon_small.into());
             let _ = DeleteObject(f_count.into());
+        }
+    }
+
+    /// Paint the omnibox suggestion popup (history matches + continue/search).
+    pub fn paint_suggestions(&self, hdc: HDC) {
+        if self.suggest_items.is_empty() {
+            return;
+        }
+        let pal = self.chrome_palette();
+        let s = |v: i32| ((v as f32) * self.scale).round() as i32;
+        let mut client = RECT::default();
+        unsafe {
+            let _ = GetClientRect(self.suggest_hwnd, &mut client);
+        }
+        let whole = RECT {
+            left: 0,
+            top: 0,
+            right: client.right,
+            bottom: client.bottom,
+        };
+        let _ = self.layout();
+        unsafe {
+            let brush = CreateSolidBrush(pal.bg);
+            let _ = FillRect(hdc, &whole, brush);
+            let _ = DeleteObject(brush.into());
+            fill_round_rect(
+                hdc,
+                &whole,
+                s(8),
+                pal.panel,
+                Some((pal.line, 1)),
+            );
+
+            let row_h = ((48.0 * self.scale).round() as i32).max(30);
+            let pad = ((5.0 * self.scale).round() as i32).max(2);
+            let f_label = make_font(-s(13), 600, w!("Segoe UI"));
+            let f_detail = make_font(-s(11), 400, w!("Segoe UI"));
+            let f_icon = make_font(-s(14), 400, w!("Segoe MDL2 Assets"));
+            for (index, item) in self.suggest_items.iter().enumerate() {
+                let top = pad + index as i32 * row_h;
+                let row = RECT {
+                    left: s(4),
+                    top,
+                    right: whole.right - s(4),
+                    bottom: top + row_h,
+                };
+                let selected = index == self.suggest_selected;
+                if selected {
+                    fill_round_rect(hdc, &row, s(6), pal.chrome, None);
+                    let bar = RECT {
+                        left: row.left + s(2),
+                        top: row.top + s(8),
+                        right: row.left + s(5),
+                        bottom: row.bottom - s(8),
+                    };
+                    let brush = CreateSolidBrush(pal.accent);
+                    let _ = FillRect(hdc, &bar, brush);
+                    let _ = DeleteObject(brush.into());
+                }
+                let icon_rect = RECT {
+                    left: row.left + s(10),
+                    top: row.top,
+                    right: row.left + s(30),
+                    bottom: row.bottom,
+                };
+                let glyph = if matches!(item.kind, crate::app::SuggestKind::Search) {
+                    GLYPH_SEARCH
+                } else {
+                    GLYPH_HOME
+                };
+                draw_glyph(hdc, glyph, &icon_rect, f_icon, if selected { pal.accent } else { pal.muted });
+                let label_rect = RECT {
+                    left: row.left + s(34),
+                    top: row.top + s(5),
+                    right: row.right - s(10),
+                    bottom: row.top + row_h / 2 + s(2),
+                };
+                draw_text(
+                    hdc,
+                    &item.label,
+                    &label_rect,
+                    f_label,
+                    pal.text,
+                    DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
+                );
+                let detail_rect = RECT {
+                    left: row.left + s(34),
+                    top: row.top + row_h / 2 + s(1),
+                    right: row.right - s(10),
+                    bottom: row.bottom - s(3),
+                };
+                draw_text(
+                    hdc,
+                    &item.detail,
+                    &detail_rect,
+                    f_detail,
+                    pal.muted,
+                    DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
+                );
+            }
+            let _ = DeleteObject(f_label.into());
+            let _ = DeleteObject(f_detail.into());
+            let _ = DeleteObject(f_icon.into());
         }
     }
 }

@@ -555,6 +555,12 @@ pub struct Settings {
     pub clock_24h: bool,
     /// Strip tracking parameters from navigations.
     pub clean_urls: bool,
+    /// Show history-backed suggestions and a continue/search row while typing.
+    pub suggestions_enabled: bool,
+    /// Offer Gloam's password autofill button on login forms (normal tabs
+    /// only; every fill is gated by Windows Hello and private tabs never
+    /// autofill).
+    pub autofill_enabled: bool,
     /// Extra user-written filter rules (EasyList / uBlock Origin syntax)
     /// layered on top of the bundled Gloam Shield lists.
     pub custom_filters: String,
@@ -604,11 +610,27 @@ pub struct Settings {
     /// phone propagate too. The Windows start page shows them read-only.
     #[serde(default)]
     pub sync_notes: Vec<crate::sync::SyncNote>,
-    /// Opaque AES-256-GCM vault envelope received from the phone. Windows
-    /// stores and echoes it verbatim — it can never decrypt or read it.
+    /// Legacy opaque vault envelope fallback (v2 peers whose envelope this
+    /// build could not open). Protocol v3 decrypts, merges into the local
+    /// DPAPI vault and returns a fresh envelope instead.
     #[serde(default)]
     pub sync_vault_blob: String,
     pub sync_last_notes: u32,
+    /// Protocol v3: exchange the latest clipboard text with the paired phone.
+    pub sync_clipboard: bool,
+    /// Local copy of the last clipboard text shared over sync (used to avoid
+    /// echo loops and to answer the phone).
+    #[serde(default)]
+    pub sync_clipboard_text: String,
+    /// Epoch milliseconds when the shared clipboard text last changed.
+    #[serde(default)]
+    pub sync_clipboard_at: u64,
+    /// Protocol v3: exchange shared links/text with the paired phone.
+    pub sync_shares_enabled: bool,
+    /// Shares received from / sent to paired devices (additive by id).
+    #[serde(default)]
+    pub sync_shares: Vec<crate::sync::SyncShare>,
+    pub sync_last_shares: u32,
     pub note: String,
     pub bookmarks: Vec<Bookmark>,
     #[serde(default)]
@@ -628,6 +650,8 @@ impl Default for Settings {
             force_dark: false,
             clock_24h: false,
             clean_urls: true,
+            suggestions_enabled: true,
+            autofill_enabled: true,
             custom_filters: String::new(),
             custom_bangs: Vec::new(),
             history_enabled: true,
@@ -652,6 +676,12 @@ impl Default for Settings {
             sync_notes: Vec::new(),
             sync_vault_blob: String::new(),
             sync_last_notes: 0,
+            sync_clipboard: false,
+            sync_clipboard_text: String::new(),
+            sync_clipboard_at: 0,
+            sync_shares_enabled: true,
+            sync_shares: Vec::new(),
+            sync_last_shares: 0,
             note: String::new(),
             bookmarks: vec![
                 Bookmark { title: "ArchDaily".into(), url: "https://www.archdaily.com/".into() },
@@ -761,6 +791,16 @@ impl Settings {
         if self.sync_vault_blob.len() > crate::sync::MAX_VAULT_BLOB_BYTES {
             self.sync_vault_blob.clear();
         }
+        if self.sync_clipboard_text.chars().count() > crate::sync::MAX_CLIPBOARD_CHARS {
+            self.sync_clipboard_text = self
+                .sync_clipboard_text
+                .chars()
+                .take(crate::sync::MAX_CLIPBOARD_CHARS)
+                .collect();
+        }
+        let mut shares = Vec::new();
+        crate::sync::merge_shares(&mut shares, &self.sync_shares);
+        self.sync_shares = shares;
         if !(75..=200).contains(&self.default_zoom) {
             self.default_zoom = 100;
         }
@@ -820,6 +860,8 @@ impl Settings {
         self.force_dark = defaults.force_dark;
         self.clock_24h = defaults.clock_24h;
         self.clean_urls = defaults.clean_urls;
+        self.suggestions_enabled = defaults.suggestions_enabled;
+        self.autofill_enabled = defaults.autofill_enabled;
         self.custom_filters = defaults.custom_filters;
         self.custom_bangs = defaults.custom_bangs;
         self.history_enabled = defaults.history_enabled;
@@ -842,6 +884,12 @@ impl Settings {
         self.sync_last_bookmarks = defaults.sync_last_bookmarks;
         self.sync_last_history = defaults.sync_last_history;
         self.sync_last_notes = defaults.sync_last_notes;
+        self.sync_clipboard = defaults.sync_clipboard;
+        self.sync_clipboard_text = defaults.sync_clipboard_text;
+        self.sync_clipboard_at = defaults.sync_clipboard_at;
+        self.sync_shares_enabled = defaults.sync_shares_enabled;
+        self.sync_shares = defaults.sync_shares;
+        self.sync_last_shares = defaults.sync_last_shares;
     }
 
     /// Active-page bookmark toggle helper. Returns `true` when the URL is present.

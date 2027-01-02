@@ -168,6 +168,57 @@ impl History {
             .count()
     }
 
+    /// History matches for the omnibox / start-page suggestions. Every
+    /// whitespace-separated token must appear in the title or URL (case
+    /// insensitive); prefix and word-boundary matches rank above plain
+    /// substrings, and newer visits win ties. Never called for private tabs.
+    pub fn suggest(&self, query: &str, limit: usize) -> Vec<HistoryEntry> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let tokens: Vec<&str> = q.split_whitespace().filter(|t| !t.is_empty()).collect();
+        if tokens.is_empty() {
+            return Vec::new();
+        }
+        let mut scored: Vec<(u32, usize, &HistoryEntry)> = Vec::new();
+        for (idx, entry) in self.entries.iter().enumerate() {
+            let title = entry.title.to_lowercase();
+            let url = entry.url.to_lowercase();
+            let host = crate::theme::host_of(&entry.url).to_lowercase();
+            if !tokens
+                .iter()
+                .all(|token| title.contains(token) || url.contains(token))
+            {
+                continue;
+            }
+            let mut score = 1u32;
+            if title.starts_with(&q) || host.starts_with(&q) || url.starts_with(&q) {
+                score += 6;
+            }
+            if host == q || title == q {
+                score += 4;
+            }
+            if tokens.iter().all(|token| {
+                title.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(token))
+                    || host.split('.').any(|w| w.starts_with(token))
+                    || url.contains(&format!("{token}."))
+            }) {
+                score += 3;
+            }
+            if title.contains(&q) || host.contains(&q) {
+                score += 2;
+            }
+            scored.push((score, idx, entry));
+        }
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        scored
+            .into_iter()
+            .take(limit)
+            .map(|(_, _, entry)| entry.clone())
+            .collect()
+    }
+
     pub fn entries(&self) -> &[HistoryEntry] {
         &self.entries
     }
@@ -366,4 +417,34 @@ mod tests {
         assert_eq!(history.entries()[0].title, "Local newer");
         assert_eq!(history.entries()[3].url, "https://phone.example/b");
     }
+    #[test]
+    fn suggest_matches_tokens_and_ranks_prefixes() {
+        let mut history = History::new(20);
+        history.record("https://www.archdaily.com/", "ArchDaily", 10);
+        history.record("https://www.dezeen.com/architecture/", "Dezeen Architecture", 20);
+        history.record("https://example.com/arch", "An archive of things", 30);
+        history.record("https://news.example.com/", "Daily news", 40);
+        let hits = history.suggest("arch", 10);
+        assert_eq!(hits.len(), 3);
+        // "ArchDaily" and the "architecture" host rank ahead of the plain substring.
+        assert_eq!(hits[0].title, "ArchDaily");
+        assert!(hits.iter().any(|e| e.url.contains("example.com/arch")));
+        // Multi-token: every token must match.
+        let hits = history.suggest("dezeen architecture", 10);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].title, "Dezeen Architecture");
+        assert!(history.suggest("zzz-nothing", 5).is_empty());
+        assert!(history.suggest("   ", 5).is_empty());
+        assert!(history.suggest("arch", 0).is_empty());
+    }
+
+    #[test]
+    fn suggest_respects_limit() {
+        let mut history = History::new(100);
+        for i in 0..20 {
+            history.record(&format!("https://arch{i}.example/"), &format!("Arch {i}"), 100 - i);
+        }
+        assert_eq!(history.suggest("arch", 5).len(), 5);
+    }
+
 }

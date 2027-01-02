@@ -85,6 +85,7 @@
     clock24h: { field: "clock24h", action: "set-clock-24h" },
     shields: { field: "shields", action: "set-shields" },
     cleanUrls: { field: "cleanUrls", action: "set-clean-urls" },
+    autofillEnabled: { field: "autofillEnabled", action: "set-autofill-enabled" },
     historyEnabled: { field: "historyEnabled", action: "set-history-enabled" },
     blockPopups: { field: "blockPopups", action: "set-block-popups" },
     sendGpc: { field: "sendGpc", action: "set-send-gpc" },
@@ -514,8 +515,49 @@
     }
     const vaultStatus = $("sync-vault-status");
     if (vaultStatus) {
-      vaultStatus.textContent = sync.vaultStored ? "Stored (opaque)" : "Not received";
+      const vaultLogins = Number(sync.vaultLogins) || 0;
+      vaultStatus.textContent = sync.vaultStored
+        ? vaultLogins + (vaultLogins === 1 ? " login" : " logins") + " in vault"
+        : "Not received";
       vaultStatus.classList.toggle("ok", !!sync.vaultStored);
+    }
+
+    // Clipboard + share sync (protocol v3)
+    const clipToggle = $("sync-clipboard-toggle");
+    if (clipToggle) {
+      clipToggle.classList.toggle("on", !!sync.clipboardSync);
+      clipToggle.setAttribute("aria-checked", sync.clipboardSync ? "true" : "false");
+    }
+    const clipPreview = $("clipboard-preview");
+    if (clipPreview) {
+      clipPreview.textContent = sync.clipboardStored && sync.clipboardPreview
+        ? "Latest shared text: " + sync.clipboardPreview
+        : "";
+    }
+    const clipActions = $("clipboard-actions");
+    if (clipActions) clipActions.hidden = !sync.clipboardStored;
+    const sharesToggle = $("sync-shares-toggle");
+    if (sharesToggle) {
+      sharesToggle.classList.toggle("on", !!sync.sharesSync);
+      sharesToggle.setAttribute("aria-checked", sync.sharesSync ? "true" : "false");
+    }
+    const shareList = $("share-list");
+    if (shareList) {
+      const shares = Array.isArray(sync.shares) ? sync.shares : [];
+      if (!shares.length) {
+        shareList.innerHTML = '<div class="sync-empty">Nothing shared yet. Use the box above, or share from the Gloam Android app.</div>';
+      } else {
+        shareList.innerHTML = shares.map(function (share) {
+          const when = share.createdAt ? fmtSyncTime(share.createdAt / 1000) : "";
+          const label = share.title || share.text || share.url || "Shared item";
+          const detail = share.url && share.url !== share.text ? share.url : (share.url ? "" : share.text);
+          return '<div class="share-row">' +
+            '<button class="vault-main" type="button" data-share-open="' + esc(share.id) + '">' +
+            '<div class="vault-title">' + esc(label) + '</div>' +
+            '<div class="vault-meta">' + esc(detail) + (when ? ' ? ' + esc(when) : '') + '</div></button>' +
+            '<button class="icon-btn del" type="button" data-share-remove="' + esc(share.id) + '" title="Remove share" aria-label="Remove share">×</button></div>';
+        }).join("");
+      }
     }
 
     const last = $("sync-last");
@@ -563,6 +605,132 @@
       post({ action: "forget-sync-devices" });
       toast("Paired devices forgotten; new code generated");
     });
+  });
+
+  const syncClipboard = $("sync-clipboard-toggle");
+  if (syncClipboard) syncClipboard.addEventListener("click", function () {
+    const next = !(S.sync && S.sync.clipboardSync);
+    post({ action: "set-sync-clipboard", enabled: next });
+    toast(next ? "Clipboard sync on ? copies follow at the next sync" : "Clipboard sync off");
+  });
+  const clipboardCopy = $("clipboard-copy");
+  if (clipboardCopy) clipboardCopy.addEventListener("click", function () {
+    post({ action: "clipboard-copy" });
+    toast("Shared text copied to this PC");
+  });
+  const syncShares = $("sync-shares-toggle");
+  if (syncShares) syncShares.addEventListener("click", function () {
+    const next = !(S.sync && S.sync.sharesSync);
+    post({ action: "set-sync-shares", enabled: next });
+    toast(next ? "Share sync on" : "Share sync off");
+  });
+  const shareSend = $("share-send");
+  if (shareSend) shareSend.addEventListener("click", function () {
+    const el = $("share-text");
+    const text = String((el && el.value) || "").trim();
+    if (!text) { toast("Type something to share first"); return; }
+    post({ action: "share-add", text: text });
+    if (el) el.value = "";
+    toast("Queued for the next sync");
+  });
+  const shareCurrent = $("share-current");
+  if (shareCurrent) shareCurrent.addEventListener("click", function () {
+    post({ action: "share-current-tab" });
+    toast("Current tab queued for the next sync");
+  });
+  const shareListEl = $("share-list");
+  if (shareListEl) shareListEl.addEventListener("click", function (event) {
+    const openBtn = event.target.closest("button[data-share-open]");
+    if (openBtn) {
+      post({ action: "share-open", id: openBtn.dataset.shareOpen });
+      return;
+    }
+    const removeBtn = event.target.closest("button[data-share-remove]");
+    if (removeBtn) {
+      arm(removeBtn, "Click again to remove", function () {
+        post({ action: "share-remove", id: removeBtn.dataset.shareRemove });
+        toast("Share removed");
+      });
+    }
+  });
+
+  // ------------------------------------------------------- passwords vault
+  function helloText() {
+    const map = {
+      available: "Windows Hello is ready (PIN, face or fingerprint).",
+      no_device: "No Windows Hello device was found ? a Windows PIN may still work.",
+      not_configured: "Set up a Windows Hello PIN in Windows Settings first.",
+      policy: "Windows Hello is blocked by policy on this PC.",
+      busy: "Windows Hello is busy; try again in a moment.",
+      unavailable: "Windows Hello is not available on this PC.",
+      checking: "Checking Windows Hello?"
+    };
+    return map[S.autofillHello] || map.checking;
+  }
+
+  let lastVaultNotice = "";
+  function renderVault() {
+    const hello = $("hello-status");
+    if (hello) hello.textContent = helloText();
+    const logins = Array.isArray(S.vaultLogins) ? S.vaultLogins : [];
+    const counts = $("vault-counts");
+    if (counts) {
+      counts.textContent = logins.length + (logins.length === 1 ? " login" : " logins") +
+        " ? " + (Number(S.vaultProfiles) || 0) + " saved detail entries";
+    }
+    const list = $("vault-logins");
+    if (list) {
+      if (!logins.length) {
+        list.innerHTML = '<div class="sync-empty">No logins saved yet. Add one above or import a browser export.</div>';
+      } else {
+        list.innerHTML = logins.map(function (login) {
+          const host = hostOf(login.url) || login.url;
+          return '<div class="vault-row">' +
+            '<div class="vault-main">' +
+            '<div class="vault-title">' + esc(login.title || host) + '</div>' +
+            '<div class="vault-meta">' + esc(login.username || "(no username)") + ' ? ' + esc(host) + '</div>' +
+            '</div>' +
+            '<button class="icon-btn del" type="button" data-vault-remove="' + Number(login.index) + '" title="Remove login" aria-label="Remove login">×</button></div>';
+        }).join("");
+      }
+    }
+    const notice = $("vault-notice");
+    const text = String(S.vaultNotice || "");
+    if (notice) {
+      notice.hidden = !text;
+      notice.textContent = text;
+    }
+    if (text && text !== lastVaultNotice) {
+      toast(text);
+      lastVaultNotice = text;
+    }
+  }
+
+  const vaultList = $("vault-logins");
+  if (vaultList) vaultList.addEventListener("click", function (event) {
+    const btn = event.target.closest("button[data-vault-remove]");
+    if (!btn) return;
+    arm(btn, "Click again to remove", function () {
+      post({ action: "vault-remove-login", index: Number(btn.dataset.vaultRemove) });
+      toast("Login removed");
+    });
+  });
+  const vaultAdd = $("vault-add");
+  if (vaultAdd) vaultAdd.addEventListener("click", function () {
+    const urlEl = $("vault-url");
+    const userEl = $("vault-username");
+    const passEl = $("vault-password");
+    const url = String((urlEl && urlEl.value) || "").trim();
+    const username = String((userEl && userEl.value) || "").trim();
+    const password = String((passEl && passEl.value) || "");
+    if (!url || !password) { toast("Enter a site URL and password"); return; }
+    post({ action: "vault-add-login", url: url, username: username, password: password, title: "" });
+    [urlEl, userEl, passEl].forEach(function (el) { if (el) el.value = ""; });
+    toast("Saving login?");
+  });
+  const vaultImport = $("vault-import");
+  if (vaultImport) vaultImport.addEventListener("click", function () {
+    post({ action: "vault-import" });
   });
 
   // -------------------------------------------------------------------- stats
@@ -973,6 +1141,7 @@
     renderStats();
     renderHistory();
     renderSync();
+    renderVault();
     renderUpdates();
   }
 

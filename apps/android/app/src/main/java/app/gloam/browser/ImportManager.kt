@@ -10,9 +10,14 @@ import android.text.Html
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
+import org.w3c.dom.Element
+import org.xml.sax.InputSource
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
 import java.util.Locale
+import java.util.zip.ZipInputStream
+import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * Imports bookmarks, browsing history, passwords and contact details from
@@ -84,11 +89,18 @@ object ImportManager {
     /** Parse a picked export file, merge it locally and return what was new. */
     fun importFromExportFile(context: Context, uri: Uri, store: BrowserStore, vault: Vault): Summary {
         val name = displayName(context, uri)
-        val text = readExportText(context, uri)
-        val parsed = parseExport(text, name)
+        val bytes = readExportBytes(context, uri)
+        val lowerName = name.lowercase(Locale.US)
+        val parsed = if (lowerName.endsWith(".xlsx") || lowerName.endsWith(".xlsm") ||
+            (bytes.size > 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte() && hasXlsxWorkbook(bytes))
+        ) {
+            parseXlsx(bytes)
+        } else {
+            parseExport(String(bytes, Charsets.UTF_8).removePrefix("\uFEFF"), name)
+        }
         if (parsed.total == 0) {
             return Summary(
-                detail = "No supported bookmarks, history, passwords or contact details were found in that file. Supported formats: bookmarks HTML, Chrome/Firefox bookmarks JSON, Chrome/Edge password CSV, and generic CSV/JSON exports."
+                detail = "No supported bookmarks, history, passwords or contact details were found in that file. Supported formats: bookmarks HTML, Chrome/Firefox bookmarks JSON, Chrome/Edge password CSV, Excel (.xlsx) spreadsheets, and generic CSV/JSON exports."
             )
         }
         val addedBookmarks = store.importBookmarks(parsed.bookmarks)
@@ -111,7 +123,7 @@ object ImportManager {
         }.getOrDefault("")
     }
 
-    private fun readExportText(context: Context, uri: Uri): String {
+    private fun readExportBytes(context: Context, uri: Uri): ByteArray {
         val input = context.contentResolver.openInputStream(uri)
             ?: throw IllegalArgumentException("Could not open that file.")
         input.use { stream ->
@@ -127,7 +139,7 @@ object ImportManager {
                 }
                 out.write(buffer, 0, n)
             }
-            return String(out.toByteArray(), Charsets.UTF_8).removePrefix("\uFEFF")
+            return out.toByteArray()
         }
     }
 
@@ -430,9 +442,11 @@ object ImportManager {
 
     // ------------------------------------------------------------- CSV import
 
-    private fun parseCsv(text: String): ParsedExport {
+    private fun parseCsv(text: String): ParsedExport = parseRows(parseCsvRows(text))
+
+    /** Maps a header row + data rows (CSV, TSV, XLSX...) onto vault/export items. */
+    fun parseRows(rows: List<List<String>>): ParsedExport {
         val parsed = ParsedExport()
-        val rows = parseCsvRows(text)
         if (rows.size < 2) return parsed
         val headers = rows.first().map { it.trim().lowercase(Locale.US) }
         fun idx(vararg aliases: String): Int =
@@ -560,6 +574,173 @@ object ImportManager {
         return rows
     }
 
+    // ------------------------------------------------------------ XLSX import
+
+    private fun hasXlsxWorkbook(bytes: ByteArray): Boolean =
+        runCatching {
+            ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+                var entries = 0
+                while (entries < 64) {
+                    val entry = zip.nextEntry ?: break
+                    entries++
+                    if (entry.name == "xl/workbook.xml") return@use true
+                }
+                false
+            }
+        }.getOrDefault(false)
+
+    /**
+     * Parses the first worksheet of an Excel .xlsx/.xlsm workbook. XLSX is a
+     * ZIP of XML parts; this reads sharedStrings + worksheet cells with the
+     * platform DOM parser (no third-party libraries) and feeds the resulting
+     * table through the same header mapping as CSV imports.
+     */
+    fun parseXlsx(bytes: ByteArray): ParsedExport {
+        val parts = LinkedHashMap<String, ByteArray>()
+        runCatching {
+            ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+                var entries = 0
+                var total = 0
+                while (entries < 512) {
+                    val entry = zip.nextEntry ?: break
+                    entries++
+                    val name = entry.name ?: continue
+                    val wanted = name == "xl/sharedStrings.xml" || name == "xl/workbook.xml" ||
+                        name == "xl/_rels/workbook.xml.rels" || name.startsWith("xl/worksheets/sheet")
+                    if (!wanted || entry.isDirectory) continue
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var size = 0
+                    while (true) {
+                        val n = zip.read(buf)
+                        if (n < 0) break
+                        size += n
+                        total += n
+                        if (size > MAX_XML_PART_BYTES || total > MAX_XLSX_EXPANDED_BYTES) {
+                            return ParsedExport()
+                        }
+                        out.write(buf, 0, n)
+                    }
+                    parts[name] = out.toByteArray()
+                }
+            }
+        }.getOrElse { return ParsedExport() }
+        if (parts.isEmpty()) return ParsedExport()
+
+        val shared = parts["xl/sharedStrings.xml"]?.let { parseSharedStrings(it) } ?: emptyList()
+        val sheetNames = parts.keys
+            .filter { it.startsWith("xl/worksheets/sheet") && it.endsWith(".xml") }
+            .sortedWith(compareBy({ it.length }, { it }))
+        for (sheet in sheetNames) {
+            val rows = parseWorksheet(parts[sheet] ?: continue, shared)
+            if (rows.isEmpty()) continue
+            val parsed = parseRows(rows)
+            if (parsed.total > 0) return parsed
+        }
+        return ParsedExport()
+    }
+
+    private fun parseXml(bytes: ByteArray): Element? {
+        return runCatching {
+            val factory = DocumentBuilderFactory.newInstance()
+            runCatching { factory.isNamespaceAware = false }
+            runCatching { factory.isExpandEntityReferences = false }
+            runCatching { factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { factory.setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            runCatching { factory.isXIncludeAware = false }
+            val builder = factory.newDocumentBuilder()
+            builder.parse(InputSource(ByteArrayInputStream(bytes)))
+                .documentElement
+        }.getOrNull()
+    }
+
+    private fun parseSharedStrings(bytes: ByteArray): List<String> {
+        val root = parseXml(bytes) ?: return emptyList()
+        val out = ArrayList<String>()
+        val siList = root.getElementsByTagName("si")
+        for (i in 0 until minOf(siList.length, MAX_FILE_ROWS * 4)) {
+            val si = siList.item(i) as? Element ?: continue
+            val text = StringBuilder()
+            val nodes = si.getElementsByTagName("t")
+            for (j in 0 until nodes.length) {
+                val parent = nodes.item(j).parentNode
+                val parentName = (parent as? Element)?.tagName
+                // Ignore phonetic hints (rPh) that duplicate/annotate reading.
+                if (parentName == "rPh") continue
+                text.append(nodes.item(j).textContent.orEmpty())
+            }
+            out.add(text.toString())
+        }
+        return out
+    }
+
+    private fun columnIndexFromRef(ref: String): Int {
+        var col = 0
+        var sawLetter = false
+        for (ch in ref) {
+            val c = ch.uppercaseChar()
+            if (c in 'A'..'Z') {
+                col = col * 26 + (c - 'A' + 1)
+                sawLetter = true
+            } else if (sawLetter) {
+                break
+            }
+        }
+        return if (sawLetter) col - 1 else -1
+    }
+
+    private fun parseWorksheet(bytes: ByteArray, shared: List<String>): List<List<String>> {
+        val root = parseXml(bytes) ?: return emptyList()
+        val rowNodes = root.getElementsByTagName("row")
+        val rows = ArrayList<List<String>>()
+        for (r in 0 until minOf(rowNodes.length, MAX_FILE_ROWS + 1)) {
+            val rowEl = rowNodes.item(r) as? Element ?: continue
+            val cells = LinkedHashMap<Int, String>()
+            var nextCol = 0
+            val children = rowEl.childNodes
+            for (c in 0 until children.length) {
+                val cellEl = children.item(c) as? Element ?: continue
+                if (cellEl.tagName != "c") continue
+                val ref = cellEl.getAttribute("r").orEmpty()
+                val refCol = columnIndexFromRef(ref)
+                val col = if (refCol >= 0) refCol else nextCol
+                nextCol = col + 1
+                val type = cellEl.getAttribute("t").orEmpty()
+                val raw = when (type) {
+                    "inlineStr" -> {
+                        val tNodes = cellEl.getElementsByTagName("t")
+                        val sb = StringBuilder()
+                        for (k in 0 until tNodes.length) sb.append(tNodes.item(k).textContent.orEmpty())
+                        sb.toString()
+                    }
+                    else -> {
+                        val vNodes = cellEl.getElementsByTagName("v")
+                        val rawValue = if (vNodes.length > 0) vNodes.item(0).textContent.orEmpty() else ""
+                        when (type) {
+                            "s" -> {
+                                val idx = rawValue.trim().toIntOrNull()
+                                if (idx != null && idx in shared.indices) shared[idx] else ""
+                            }
+                            "b" -> if (rawValue.trim() == "1") "TRUE" else "FALSE"
+                            else -> rawValue
+                        }
+                    }
+                }
+                if (raw.isNotEmpty()) cells[col] = raw
+            }
+            if (cells.isEmpty()) {
+                rows.add(emptyList())
+            } else {
+                val width = (cells.keys.maxOrNull() ?: 0) + 1
+                val row = ArrayList<String>(width)
+                for (i in 0 until width) row.add(cells[i] ?: "")
+                rows.add(row)
+            }
+        }
+        return rows
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private val URL_COLUMNS = setOf("url", "uri", "link", "href")
@@ -642,4 +823,6 @@ object ImportManager {
     private const val MAX_FILE_BYTES = 20 * 1024 * 1024
     private const val MAX_FILE_ROWS = 20_000
     private const val MAX_SYSTEM_ROWS = 5_000
+    private const val MAX_XML_PART_BYTES = 16 * 1024 * 1024
+    private const val MAX_XLSX_EXPANDED_BYTES = 48 * 1024 * 1024
 }

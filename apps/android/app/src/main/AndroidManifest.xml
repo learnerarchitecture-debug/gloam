@@ -72,6 +72,13 @@
                 <data android:scheme="http" />
                 <data android:scheme="https" />
             </intent-filter>
+            <!-- Share-sheet target: text/plain shares land in Gloam's local
+                 share inbox and can be synced to the paired Windows PC. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
 
         <!-- Private browsing opens in its own window/task (a separate entry in

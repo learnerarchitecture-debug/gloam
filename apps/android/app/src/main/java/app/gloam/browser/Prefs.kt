@@ -68,6 +68,88 @@ class Prefs private constructor(context: Context) {
         get() = sp.getInt(KEY_LAST_RECV_H, 0)
         set(value) = sp.edit().putInt(KEY_LAST_RECV_H, value).apply()
 
+    // ------------------------------------------------- clipboard & shares
+
+    /** Latest clipboard text mirrored over the paired sync link (opt-in). */
+    var clipboardText: String
+        get() = sp.getString(KEY_CLIPBOARD_TEXT, "") ?: ""
+        set(value) = sp.edit().putString(KEY_CLIPBOARD_TEXT, value.take(16_000)).apply()
+
+    /** Epoch milliseconds when the shared clipboard text last changed. */
+    var clipboardAt: Long
+        get() = sp.getLong(KEY_CLIPBOARD_AT, 0L)
+        set(value) = sp.edit().putLong(KEY_CLIPBOARD_AT, value).apply()
+
+    /** Shares received from / sent to paired devices, newest first. */
+    fun shares(): List<SyncClient.ShareItem> {
+        val raw = sp.getString(KEY_SHARES, null) ?: return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            val out = ArrayList<SyncClient.ShareItem>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val share = SyncClient.ShareItem.fromJson(o)
+                if (share.text.isNotEmpty() || share.url.isNotEmpty()) out.add(share)
+            }
+            out
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Record a share authored on this phone (share-sheet target, sync panel).
+     * Returns the stored item, or null when there was nothing to share.
+     */
+    fun addShare(text: String, url: String = "", title: String = ""): SyncClient.ShareItem? {
+        val cleanText = text.trim().take(SyncClient.ShareItem.MAX_TEXT)
+        var cleanUrl = url.trim().take(SyncClient.ShareItem.MAX_URL)
+        if (cleanUrl.isEmpty() && (cleanText.startsWith("http://") || cleanText.startsWith("https://")) && !cleanText.contains(' ')) {
+            cleanUrl = cleanText
+        }
+        if (cleanText.isEmpty() && cleanUrl.isEmpty()) return null
+        val now = System.currentTimeMillis()
+        val random = (0 until 4).joinToString("") { "0123456789abcdef"[java.util.Random().nextInt(16)].toString() }
+        val share = SyncClient.ShareItem(
+            id = "a" + java.lang.Long.toHexString(now) + random,
+            text = cleanText,
+            url = cleanUrl,
+            title = title.trim().take(SyncClient.ShareItem.MAX_TITLE),
+            createdAt = now
+        )
+        mergeShares(listOf(share))
+        return share
+    }
+
+    fun removeShare(id: String) {
+        val next = shares().filterNot { it.id == id }
+        persistShares(next)
+    }
+
+    /**
+     * Merge shares pulled from Windows: additive by id, newest createdAt
+     * wins, capped newest-first. Returns the number of new items.
+     */
+    fun mergeShares(remote: List<SyncClient.ShareItem>): Int {
+        val byId = LinkedHashMap<String, SyncClient.ShareItem>()
+        for (raw in shares() + remote) {
+            val share = raw
+            if (share.text.isEmpty() && share.url.isEmpty()) continue
+            val existing = byId[share.id]
+            if (existing == null || existing.createdAt <= share.createdAt) {
+                byId[share.id] = share
+            }
+        }
+        val before = shares().map { it.id }.toSet()
+        val merged = byId.values.sortedByDescending { it.createdAt }.take(MAX_SHARES)
+        persistShares(merged)
+        return merged.count { it.id !in before }
+    }
+
+    private fun persistShares(list: List<SyncClient.ShareItem>) {
+        val arr = org.json.JSONArray()
+        for (share in list) arr.put(share.toJson())
+        sp.edit().putString(KEY_SHARES, arr.toString()).apply()
+    }
+
     var homePage: String
         get() = sp.getString(KEY_HOME, "") ?: ""
         set(value) = sp.edit().putString(KEY_HOME, value.trim()).apply()
@@ -154,6 +236,7 @@ class Prefs private constructor(context: Context) {
     companion object {
         const val DEFAULT_PORT = 47_823
         const val DEVICE_TOKEN_LEN = 32
+        const val MAX_SHARES = 200
 
         private const val KEY_HOST = "server_host"
         private const val KEY_PORT = "server_port"
@@ -174,6 +257,9 @@ class Prefs private constructor(context: Context) {
         private const val KEY_FORCE_DARK = "force_dark"
         private const val KEY_SITE_ZOOM = "site_zoom"
         private const val KEY_DOWNLOADS = "downloads"
+        private const val KEY_CLIPBOARD_TEXT = "clipboard_text"
+        private const val KEY_CLIPBOARD_AT = "clipboard_at"
+        private const val KEY_SHARES = "shares"
 
         @Volatile
         private var instance: Prefs? = null

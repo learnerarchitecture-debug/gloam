@@ -74,6 +74,14 @@ pub struct PageConfig {
     pub update: UpdateInfo,
     /// Local-network Android ↔ Windows sync state (settings page).
     pub sync: SyncInfo,
+    /// Password autofill toggle + Windows Hello status (settings page).
+    pub autofill_enabled: bool,
+    pub autofill_hello: String,
+    /// Vault login summaries for Settings (index/url/title/username only).
+    pub vault_logins: Vec<crate::vault::VaultLoginSummary>,
+    pub vault_profiles: usize,
+    /// One-shot notice shown by the Settings vault section.
+    pub vault_notice: String,
     /// Most recent history entries, newest first (settings page only).
     pub history: Vec<HistoryEntry>,
     pub history_total: usize,
@@ -444,7 +452,7 @@ pub fn about_page(config: &PageConfig) -> String {
     out.push_str("<section class=\"hero\">\n  <div class=\"eyebrow\">About Gloam</div>\n  <h1>A quiet, privacy-first browser for architecture.</h1>\n");
     out.push_str("  <p class=\"small\" style=\"max-width:760px;font-size:14px\">Gloam is developed by Ayush Gupta. This early Windows desktop release runs on the Chromium WebView2 runtime and uses Brave’s open-source <strong>adblock-rust</strong> engine with the bundled Gloam Shield suite: EasyList, EasyPrivacy, uBlock Origin filters, Peter Lowe's list, Gloam Base rules and Brave's scriptlet resources. It is not yet a full Chromium fork; the fork, encrypted DNS, location shifting and architecture studio remain on the roadmap. The installer and app are signed with a self-signed Gloam code-signing certificate (not a public CA), so Windows SmartScreen may still warn on first run until the certificate is trusted or a CA-issued certificate is used.</p>\n</section>\n");
     out.push_str("<div class=\"about-grid\">\n");
-    out.push_str("  <section class=\"about-card\"><h2>What works in v1.4.2</h2><ul>");
+    out.push_str("  <section class=\"about-card\"><h2>What works in v1.5.0</h2><ul>");
     out.push_str("<li>Download Guard: every download is classified locally and offline by file type — executables, scripts, installers, disk images and double-extension names ask for confirmation before downloading, archives and macro documents download freely but stay flagged as caution, and risky files keep a warning badge in the Downloads hub. Nothing about the check leaves your PC, and declining records nothing.</li>");
     out.push_str("<li>Downloads page (gloam://downloads or Ctrl+J): see every file being downloaded with its name, live progress, bytes, speed, ETA, connection count and the page it came from; pause, resume, cancel, open, reveal in folder, remove and clear finished. Large files download over up to six parallel connections when the server supports ranges, then merge automatically; everything stays local and private-tab downloads are never recorded.</li>");
     out.push_str("<li>Chromium-powered tabs, omnibox, history-aware back/forward, reload and home, plus its own tab strip with drag-free arrangement.</li>");
@@ -453,7 +461,11 @@ pub fn about_page(config: &PageConfig) -> String {
     out.push_str("<li>Private tabs using a separate WebView2 InPrivate profile, tinted chrome, a private badge and no history or session persistence.</li>");
     out.push_str("<li>A full Settings hub (gloam://settings): themes, accents, full dark mode (including web pages), startup, widgets, search engine, history manager, privacy toggles, custom filter rules, updates, resets and shortcuts.</li>");
     out.push_str("<li>Local browsing history you can filter, reopen or delete, with optional GPC/DNT request headers and pop-up blocking.</li>");
-    out.push_str("<li>Local-network Android sync v2: an opt-in pairing-code-protected endpoint that two-way merges bookmarks and history, receives the phone's quick notes (shown read-only on the new-tab page) and stores an opaque encrypted vault envelope it can never decrypt (no account or cloud).</li>");
+    out.push_str("<li>Passwords & autofill: a DPAPI-protected local vault (Settings &rsaquo; Passwords & autofill) with import from Chrome, Edge, Brave, Firefox and spreadsheet CSV/TSV/JSON/XLSX exports. Login forms show a quiet Gloam chip; tapping it verifies you with Windows Hello before the matching site's username and password are filled ? the page never sees the vault, and private tabs are never autofilled.</li>
+<li>Local-network Android sync v3: an opt-in pairing-code-protected endpoint that two-way merges bookmarks, history and quick notes, exchanges the encrypted password vault (decrypted and merged with the paired device token, never stored in the clear) so logins move both ways automatically, and can opt-in mirror the clipboard and shared links over your LAN (no account or cloud).</li>
+<li>True fullscreen for streaming sites: entering HTML5 fullscreen on YouTube, Netflix and friends hides every piece of Gloam chrome and the window frame, and leaving fullscreen restores the toolbar, tabs and omnibox exactly as they were.</li>
+<li>History-backed suggestions while you type in the omnibox and on the start page, including a continue-as-search row; private windows never see history suggestions.</li>
+<li>A calmer new tab: the branding header is gone, leaving the clock, quick links and widgets to do the talking.</li>");
     out.push_str("<li>Automatic updates: checks Gloam's built-in update source at startup, shows What’s new on the new-tab page, downloads the installer over HTTPS with progress, verifies its SHA-256 digest, installs silently and relaunches. The downloaded installer removes itself after a successful install.</li>");
     out.push_str("<li>Live recipe engine with the shipped example automation recipes and an explain log.</li>");
     out.push_str("</ul></section>\n");

@@ -3,13 +3,13 @@
 //! Developed by Ayush Gupta · © 2026 Ayush Gupta
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use serde_json::Value;
 use std::time::Instant;
 use windows::core::{w, Interface, PCWSTR};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
 };
@@ -19,24 +19,31 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyState, SetFocus};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Security::Credentials::UI::{
+    UserConsentVerifier, UserConsentVerificationResult, UserConsentVerifierAvailability,
+};
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
     ClearBrowsingDataCompletedHandler, CoreWebView2EnvironmentOptions,
-    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    DocumentTitleChangedEventHandler, DownloadStartingEventHandler,
+    ContainsFullScreenElementChangedEventHandler, CreateCoreWebView2ControllerCompletedHandler,
+    CreateCoreWebView2EnvironmentCompletedHandler, DocumentTitleChangedEventHandler, DownloadStartingEventHandler,
     ExecuteScriptCompletedHandler, HistoryChangedEventHandler,
     Microsoft::Web::WebView2::Win32::*, NavigationCompletedEventHandler,
     NavigationStartingEventHandler, NewWindowRequestedEventHandler, SourceChangedEventHandler,
     WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, take_pwstr,
 };
 
+use crate::autofill;
+use crate::clipboard;
 use crate::downloads::{self, DownloadRuntime};
 use crate::history::{self, History};
+use crate::import;
 use crate::pages::{self, AccentInfo, EngineInfo, PageConfig, RecipesPageData, HISTORY_PAGE_LIMIT};
 use crate::recipes::RecipeRuntime;
 use crate::session::{self, Session};
 use crate::sync::{self, SyncServer};
 use crate::update::{self, UpdateEvent, UpdateRuntime};
+use crate::vault::{self, Vault};
 use crate::theme::{
     self, normalize_bookmark_url, normalize_homepage, normalize_update_repo,
     sanitize_bookmark_title, Settings, Bookmark, THEMES, ACCENT_PRESETS, SEARCH_ENGINES,
@@ -76,7 +83,9 @@ const VK_R: i32 = 0x52;
 const VK_F5: i32 = 0x74;
 const VK_F6: i32 = 0x75;
 const VK_LEFT: i32 = 0x25;
+const VK_UP: i32 = 0x26;
 const VK_RIGHT: i32 = 0x27;
+const VK_DOWN: i32 = 0x28;
 const VK_ADD: i32 = 0x6B;
 const VK_SUBTRACT: i32 = 0x6D;
 const VK_OEM_PLUS: i32 = 0xBB;
@@ -171,6 +180,24 @@ pub enum WebEvent {
         content_disposition: String,
         suggested_path: String,
     },
+    FullScreenChanged {
+        tab_id: u64,
+        fullscreen: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuggestKind {
+    Search,
+    History,
+}
+
+#[derive(Debug, Clone)]
+pub struct SuggestItem {
+    pub kind: SuggestKind,
+    pub label: String,
+    pub detail: String,
+    pub value: String,
 }
 
 thread_local! {
@@ -315,6 +342,8 @@ pub struct Tab {
     pub cosmetic_generichide: bool,
     /// Last URL for which scriptlets were injected into the current document.
     pub cosmetic_script_url: Option<String>,
+    /// True while the page currently holds an HTML fullscreen element.
+    pub wants_fullscreen: bool,
 }
 
 pub struct App {
@@ -345,6 +374,29 @@ pub struct App {
     pub downloads: DownloadRuntime,
     /// Last time the Downloads page was refreshed with live progress.
     last_downloads_push: Instant,
+    /// Native fullscreen (HTML5 video / streaming sites): all chrome hidden
+    /// and the window borderless over the current monitor.
+    pub fullscreen: bool,
+    pub fullscreen_tab: Option<u64>,
+    saved_style: Option<isize>,
+    saved_placement: Option<WINDOWPLACEMENT>,
+    /// Omnibox suggestion popup (top-level, no-activate, owned).
+    pub suggest_hwnd: HWND,
+    pub suggest_items: Vec<SuggestItem>,
+    pub suggest_selected: usize,
+    pub suggest_visible: bool,
+    /// DPAPI-protected password vault (autofill + encrypted sync).
+    pub vault: Vault,
+    /// Windows Hello verification currently awaiting the user.
+    autofill_pending: bool,
+    /// Last autofill prompt per tab (rate limit).
+    autofill_prompt_at: HashMap<u64, Instant>,
+    /// Windows Hello availability key for Settings.
+    pub hello_status: String,
+    /// One-shot notice shown on the Settings vault section.
+    pub vault_notice: String,
+    /// True while the clipboard format listener is registered.
+    clipboard_listening: bool,
 }
 
 impl App {
@@ -404,6 +456,25 @@ impl App {
 
         let palette = settings.theme().palette(&settings.accent);
         let edit_brush = unsafe { CreateSolidBrush(palette.surface) };
+        // A hidden top-level popup (same window class, different hwnd) so the
+        // suggestion list can float above the WebView2 airspace.
+        let suggest_hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0),
+                w!("GloamBrowser"),
+                PCWSTR::null(),
+                WS_POPUP,
+                0,
+                0,
+                10,
+                10,
+                Some(hwnd),
+                None,
+                Some(hinstance),
+                None,
+            )
+            .unwrap_or_default()
+        };
 
         let mut app = Self {
             hwnd,
@@ -429,6 +500,20 @@ impl App {
             downloads: DownloadRuntime::new(),
             last_downloads_push: Instant::now()
                 - std::time::Duration::from_secs(10),
+            fullscreen: false,
+            fullscreen_tab: None,
+            saved_style: None,
+            saved_placement: None,
+            suggest_hwnd,
+            suggest_items: Vec::new(),
+            suggest_selected: 0,
+            suggest_visible: false,
+            vault: Vault::load(),
+            autofill_pending: false,
+            autofill_prompt_at: HashMap::new(),
+            hello_status: "checking".to_string(),
+            vault_notice: String::new(),
+            clipboard_listening: false,
         };
         app.apply_theme();
         Ok(app)
@@ -437,6 +522,10 @@ impl App {
     pub fn start(&mut self) -> Option<String> {
         let _ = self.settings.save();
         self.start_sync_server();
+        if self.settings.sync_clipboard {
+            self.start_clipboard_watch();
+        }
+        self.refresh_hello_availability();
         // Automatic update check: one GitHub Releases API request at startup.
         // Results appear on the new-tab page and in Settings → Updates.
         self.start_update_check(false);
@@ -447,6 +536,10 @@ impl App {
         // Stop the listener first so no worker is left waiting on the UI
         // thread while WebView2 controllers and the window go away.
         self.stop_sync_server();
+        if self.clipboard_listening {
+            clipboard::stop_listening(self.hwnd);
+            self.clipboard_listening = false;
+        }
         self.update.cancel_download();
         // Persist in-flight downloads as paused so the next launch resumes.
         self.downloads.shutdown();
@@ -786,6 +879,20 @@ impl App {
             );
         }
 
+        // Password autofill chip (normal tabs only; never private tabs). The
+        // script never sees saved passwords: the host verifies with Windows
+        // Hello and fills only the credential matching the tab's own host.
+        if !private {
+            let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
+                |_result, _script_id| Ok(()),
+            ));
+            let script = windows::core::HSTRING::from(autofill::PAGE_SCRIPT);
+            let _ = webview.AddScriptToExecuteOnDocumentCreated(
+                PCWSTR::from_raw(script.as_ptr()),
+                &handler,
+            );
+        }
+
         let settings = webview.Settings().map_err(|e| e.to_string())?;
         let _ = settings.SetIsScriptEnabled(true);
         let _ = settings.SetIsWebMessageEnabled(true);
@@ -994,6 +1101,27 @@ impl App {
             if let Err(err) = webview4.add_DownloadStarting(&handler, &mut token) {
                 eprintln!("Gloam could not hook WebView2 downloads: {err}");
             }
+            // Fullscreen video (YouTube, Netflix, ...): WebView2 tells us when
+            // the page enters or leaves HTML fullscreen so the native chrome
+            // and window frame can disappear completely.
+            let fs_handler = ContainsFullScreenElementChangedEventHandler::create(Box::new(
+                move |sender, _args| {
+                    let mut is_fullscreen = false;
+                    if let Some(sender) = sender {
+                        if let Ok(webview4) = sender.cast::<ICoreWebView2_4>() {
+                            let mut value = windows::core::BOOL(0);
+                            if unsafe { webview4.ContainsFullScreenElement(&mut value) }.is_ok() {
+                                is_fullscreen = value.as_bool();
+                            }
+                        }
+                    }
+                    post_event(hwnd, WebEvent::FullScreenChanged { tab_id, fullscreen: is_fullscreen });
+                    Ok(())
+                },
+            ));
+            if let Err(err) = webview4.add_ContainsFullScreenElementChanged(&fs_handler, &mut token) {
+                eprintln!("Gloam could not hook WebView2 fullscreen: {err}");
+            }
         }
         Ok(())
     }
@@ -1083,6 +1211,7 @@ impl App {
             cosmetic_exceptions: HashSet::new(),
             cosmetic_generichide: false,
             cosmetic_script_url: None,
+            wants_fullscreen: false,
         };
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
@@ -1151,6 +1280,12 @@ impl App {
         if index >= self.tabs.len() {
             return;
         }
+        self.hide_suggestions();
+        let target_id = self.tabs[index].id;
+        let target_wants_fullscreen = self.tabs[index].wants_fullscreen;
+        if self.fullscreen && self.fullscreen_tab != Some(target_id) {
+            self.exit_fullscreen();
+        }
         self.active = index;
         for (i, tab) in self.tabs.iter().enumerate() {
             if let Some(controller) = &tab.controller {
@@ -1170,6 +1305,9 @@ impl App {
         if self.tabs.get(index).map(|tab| tab.internal.is_some()).unwrap_or(false) {
             self.broadcast_config();
         }
+        if target_wants_fullscreen && !self.fullscreen {
+            self.enter_fullscreen(target_id);
+        }
         self.refresh_ui();
     }
 
@@ -1182,10 +1320,14 @@ impl App {
             return;
         };
         let was_private = tab.private;
+        let closing_id = tab.id;
         if let Some(controller) = &tab.controller {
             let _ = unsafe { controller.Close() };
         }
         self.tabs.remove(index);
+        if self.fullscreen && self.fullscreen_tab == Some(closing_id) {
+            self.exit_fullscreen();
+        }
 
         if was_private && !self.tabs.iter().any(|tab| tab.private) {
             self.record_private_session_exit();
@@ -1211,6 +1353,7 @@ impl App {
         if text.is_empty() {
             return;
         }
+        self.hide_suggestions();
         if let Some(page) = InternalPage::parse(text) {
             self.show_internal(tab_id, page);
             return;
@@ -1819,6 +1962,346 @@ impl App {
         self.refresh_ui();
     }
 
+    /// Register the Win32 clipboard format listener (opt-in clipboard sync).
+    fn start_clipboard_watch(&mut self) {
+        if self.clipboard_listening {
+            return;
+        }
+        if clipboard::start_listening(self.hwnd) {
+            self.clipboard_listening = true;
+        }
+    }
+
+    /// A clipboard change on this PC: mirror the new text into the sync
+    /// payload. Echoes of text written from the phone are ignored because
+    /// they equal the stored text.
+    pub fn on_clipboard_update(&mut self) {
+        if !self.settings.sync_clipboard {
+            return;
+        }
+        let Some(text) = clipboard::read_text() else {
+            return;
+        };
+        if text == self.settings.sync_clipboard_text {
+            return;
+        }
+        let text: String = text.chars().take(sync::MAX_CLIPBOARD_CHARS).collect();
+        if text.is_empty() {
+            return;
+        }
+        self.settings.sync_clipboard_text = text;
+        self.settings.sync_clipboard_at = sync::now_millis();
+        let _ = self.settings.save();
+        self.broadcast_config();
+        self.refresh_ui();
+    }
+
+    /// Ask Windows Hello whether it is available, for the Settings page. The
+    /// check completes on a worker thread; the result is queued for the UI.
+    fn refresh_hello_availability(&mut self) {
+        let hwnd_raw = self.hwnd.0 as isize;
+        match UserConsentVerifier::CheckAvailabilityAsync() {
+            Ok(operation) => {
+                let _ = operation.when(move |outcome| {
+                    let status = match outcome {
+                        Ok(value) if value.0 == UserConsentVerifierAvailability::Available.0 => "available",
+                        Ok(value) if value.0 == UserConsentVerifierAvailability::DeviceNotPresent.0 => "no_device",
+                        Ok(value) if value.0 == UserConsentVerifierAvailability::NotConfiguredForUser.0 => "not_configured",
+                        Ok(value) if value.0 == UserConsentVerifierAvailability::DisabledByPolicy.0 => "policy",
+                        Ok(_) => "busy",
+                        Err(_) => "unavailable",
+                    };
+                    autofill::push_hello_status(status.to_string());
+                    let _ = unsafe {
+                        PostMessageW(
+                            Some(HWND(hwnd_raw as *mut std::ffi::c_void)),
+                            WM_GLOAM_EVENT,
+                            WPARAM(0),
+                            LPARAM(0),
+                        )
+                    };
+                });
+            }
+            Err(_) => {
+                self.hello_status = "unavailable".to_string();
+            }
+        }
+    }
+
+    /// Kick off the Windows Hello verification for an autofill request. The
+    /// callback runs on a worker thread: it only queues the outcome and wakes
+    /// the UI thread; the vault is read (and the password filled) here.
+    fn start_autofill_verification(
+        &mut self,
+        tab_id: u64,
+        host: String,
+        username_hint: String,
+        request_id: u64,
+    ) {
+        self.autofill_pending = true;
+        let hwnd_raw = self.hwnd.0 as isize;
+        let message = windows::core::HSTRING::from(autofill::VERIFY_MESSAGE);
+        match UserConsentVerifier::RequestVerificationAsync(&message) {
+            Ok(operation) => {
+                let registered = operation.when(move |outcome| {
+                    let outcome_key = match &outcome {
+                        Ok(value) if value.0 == UserConsentVerificationResult::Verified.0 => "verified",
+                        Ok(value) if value.0 == UserConsentVerificationResult::Canceled.0 => "canceled",
+                        Ok(value) if value.0 == UserConsentVerificationResult::RetriesExhausted.0 => "retries",
+                        Ok(_) => "failed",
+                        Err(_) => "failed",
+                    };
+                    autofill::push_result(autofill::PendingVerification {
+                        tab_id,
+                        host: host.clone(),
+                        username_hint: username_hint.clone(),
+                        request_id,
+                        outcome: outcome_key.to_string(),
+                    });
+                    let _ = unsafe {
+                        PostMessageW(
+                            Some(HWND(hwnd_raw as *mut std::ffi::c_void)),
+                            WM_GLOAM_EVENT,
+                            WPARAM(0),
+                            LPARAM(0),
+                        )
+                    };
+                });
+                if registered.is_err() {
+                    self.autofill_pending = false;
+                }
+            }
+            Err(_) => {
+                self.autofill_pending = false;
+            }
+        }
+    }
+
+    /// Apply a completed Windows Hello verification: fill the matching
+    /// credential (re-checked against the tab's own current host) or report
+    /// why the fill did not happen.
+    fn handle_autofill_result(&mut self, result: autofill::PendingVerification) {
+        self.autofill_pending = false;
+        let Some(webview) = self.tab_webview(result.tab_id) else {
+            return;
+        };
+        let eligible = self
+            .tab(result.tab_id)
+            .map(|tab| !tab.private && tab.internal.is_none() && is_http_url(&tab.url))
+            .unwrap_or(false);
+        let status = if !eligible || !self.settings.autofill_enabled {
+            "failed".to_string()
+        } else {
+            // The page may have navigated while the prompt was open: only
+            // fill when the tab is still on the same site.
+            let now_host = self
+                .current_tab_source(result.tab_id)
+                .map(|url| theme::host_of(&url))
+                .unwrap_or_default();
+            if now_host.is_empty()
+                || (!now_host.eq_ignore_ascii_case(&result.host)
+                    && !vault::hosts_match(&now_host, &result.host))
+            {
+                "failed".to_string()
+            } else {
+                match result.outcome.as_str() {
+                    "verified" => {
+                        let matches = self.vault.matching_logins(&result.host);
+                        let chosen = matches
+                            .iter()
+                            .find(|login| {
+                                !result.username_hint.trim().is_empty()
+                                    && login.username.eq_ignore_ascii_case(result.username_hint.trim())
+                            })
+                            .or_else(|| matches.first())
+                            .map(|login| (*login).clone());
+                        match chosen {
+                            Some(login) => {
+                                let script =
+                                    autofill::fill_script(&login.username, &login.password);
+                                run_script(&webview, &script);
+                                "filled".to_string()
+                            }
+                            None => "no_login".to_string(),
+                        }
+                    }
+                    "canceled" => "cancelled".to_string(),
+                    "retries" => "retries".to_string(),
+                    _ => "failed".to_string(),
+                }
+            }
+        };
+        let message = serde_json::json!({
+            "type": "gloam-autofill-status",
+            "requestId": result.request_id,
+            "status": status,
+        });
+        if let Ok(text) = serde_json::to_string(&message) {
+            let hstring = windows::core::HSTRING::from(text.as_str());
+            let _ = unsafe { webview.PostWebMessageAsJson(PCWSTR::from_raw(hstring.as_ptr())) };
+        }
+    }
+
+    /// Tell the autofill chip script whether this site has saved logins.
+    fn post_autofill_meta(&self, tab_id: u64, count: usize) {
+        let Some(webview) = self.tab_webview(tab_id) else {
+            return;
+        };
+        let message = serde_json::json!({
+            "type": "gloam-autofill-meta",
+            "available": count > 0,
+            "count": count,
+        });
+        if let Ok(text) = serde_json::to_string(&message) {
+            let hstring = windows::core::HSTRING::from(text.as_str());
+            let _ = unsafe { webview.PostWebMessageAsJson(PCWSTR::from_raw(hstring.as_ptr())) };
+        }
+    }
+
+    /// Clipboard sync toggle: seed/stop the shared clipboard mirror.
+    fn set_sync_clipboard(&mut self, enabled: bool) {
+        self.settings.sync_clipboard = enabled;
+        if enabled {
+            // Seed the shared clipboard with the current PC clipboard so the
+            // phone receives what is already copied.
+            if let Some(text) = clipboard::read_text() {
+                let text: String = text.chars().take(sync::MAX_CLIPBOARD_CHARS).collect();
+                if !text.is_empty() {
+                    self.settings.sync_clipboard_text = text;
+                    self.settings.sync_clipboard_at = sync::now_millis();
+                }
+            }
+            self.start_clipboard_watch();
+        } else {
+            self.settings.sync_clipboard_text.clear();
+            self.settings.sync_clipboard_at = 0;
+            if self.clipboard_listening {
+                clipboard::stop_listening(self.hwnd);
+                self.clipboard_listening = false;
+            }
+        }
+        self.settings.normalize();
+        let _ = self.settings.save();
+        self.broadcast_config();
+        self.refresh_ui();
+    }
+
+    fn add_share(&mut self, text: &str, url: &str, title: &str) {
+        match sync::new_share(text, url, title) {
+            Some(share) => {
+                sync::merge_shares(&mut self.settings.sync_shares, &[share]);
+                let _ = self.settings.save();
+                self.vault_notice = "Shared with your paired devices at the next sync.".to_string();
+            }
+            None => {
+                self.vault_notice = "Enter some text or a link to share.".to_string();
+            }
+        }
+        self.broadcast_config();
+        self.refresh_ui();
+    }
+
+    fn share_current_tab(&mut self) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let url = tab.url.clone();
+        if !is_http_url(&url) {
+            self.vault_notice = "Open a web page first, then share it.".to_string();
+            self.broadcast_config();
+            return;
+        }
+        let title = if tab.title.trim().is_empty() {
+            theme::host_of(&url)
+        } else {
+            tab.title.clone()
+        };
+        match sync::new_share(&title, &url, &title) {
+            Some(share) => {
+                sync::merge_shares(&mut self.settings.sync_shares, &[share]);
+                let _ = self.settings.save();
+                self.vault_notice =
+                    "Current tab shared with your paired devices at the next sync.".to_string();
+            }
+            None => {}
+        }
+        self.broadcast_config();
+        self.refresh_ui();
+    }
+
+    fn remove_share(&mut self, id: &str) {
+        self.settings.sync_shares.retain(|share| share.id != id);
+        let _ = self.settings.save();
+        self.broadcast_config();
+        self.refresh_ui();
+    }
+
+    fn open_share(&mut self, id: &str) {
+        let target = self
+            .settings
+            .sync_shares
+            .iter()
+            .find(|share| share.id == id)
+            .map(|share| {
+                if !share.url.is_empty() {
+                    share.url.clone()
+                } else {
+                    share.text.clone()
+                }
+            });
+        if let Some(target) = target {
+            if is_http_url(&target) {
+                self.new_tab(false, Some(target));
+            }
+        }
+    }
+
+    fn copy_synced_clipboard(&mut self) {
+        if self.settings.sync_clipboard_text.is_empty() {
+            return;
+        }
+        if clipboard::write_text(&self.settings.sync_clipboard_text) {
+            self.vault_notice = "Shared clipboard text copied to this PC.".to_string();
+            self.broadcast_config();
+        }
+    }
+
+    /// Import logins/contacts from a browser or spreadsheet export file.
+    fn import_vault_file(&mut self) {
+        let Some(path) = import::pick_import_file(self.hwnd) else {
+            return;
+        };
+        match import::parse_file(&path) {
+            Ok(parsed) => {
+                let (logins, profiles) = self.vault.import_all(&parsed.logins, &parsed.profiles);
+                let _ = self.vault.save();
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("the file");
+                self.vault_notice = format!(
+                    "Imported {logins} logins and {profiles} contact details from {name}."
+                );
+            }
+            Err(err) => {
+                self.vault_notice = format!("Import failed: {err}");
+            }
+        }
+        self.broadcast_config();
+        self.refresh_ui();
+    }
+
+    /// After a sync, push any newer shared clipboard text from the phone into
+    /// the Windows clipboard (the listener ignores the echo).
+    fn apply_synced_clipboard(&mut self, before: &str) {
+        if !self.settings.sync_clipboard {
+            return;
+        }
+        if self.settings.sync_clipboard_text.is_empty() {
+            return;
+        }
+        if self.settings.sync_clipboard_text != before {
+            let _ = clipboard::write_text(&self.settings.sync_clipboard_text);
+        }
+    }
+
     /// Answer pairing/sync requests forwarded from the LAN worker. Everything
     /// touches App state on this (the UI) thread.
     fn process_sync_requests(&mut self) {
@@ -1878,6 +2361,7 @@ impl App {
                     auth,
                     &mut self.settings,
                     &self.history,
+                    &self.vault,
                     version,
                     true,
                 ) {
@@ -1903,16 +2387,20 @@ impl App {
                         )
                     }
                 };
+                let clipboard_before = self.settings.sync_clipboard_text.clone();
                 match sync::sync_response(
                     auth,
                     &parsed,
                     &mut self.settings,
                     &mut self.history,
+                    &mut self.vault,
                     version,
                 ) {
                     Ok(value) => {
                         let _ = self.settings.save();
                         let _ = self.history.save();
+                        let _ = self.vault.save();
+                        self.apply_synced_clipboard(&clipboard_before);
                         self.broadcast_config();
                         self.refresh_ui();
                         sync::SyncHttpReply::json(200, &value)
@@ -2159,6 +2647,14 @@ impl App {
                 self.settings.clean_urls = enabled;
                 self.save_and_broadcast();
             }
+            "autofill" => {
+                self.settings.autofill_enabled = enabled;
+                self.save_and_broadcast();
+            }
+            "sync-shares" => {
+                self.settings.sync_shares_enabled = enabled;
+                self.save_and_broadcast();
+            }
             "history-enabled" => {
                 self.settings.history_enabled = enabled;
                 self.save_and_broadcast();
@@ -2336,6 +2832,7 @@ impl App {
                     "widgets" => InternalPage::Settings { focus: Some("widgets") },
                     "history" => InternalPage::Settings { focus: Some("history") },
                     "privacy" | "shields" => InternalPage::Settings { focus: Some("privacy") },
+                    "passwords" | "vault" | "autofill" => InternalPage::Settings { focus: Some("passwords") },
                     "sync" | "device-sync" | "android-sync" => {
                         InternalPage::Settings { focus: Some("sync") }
                     }
@@ -2364,6 +2861,7 @@ impl App {
             "set-force-dark" => self.set_bool_setting("force-dark", flag("enabled")),
             "set-clock-24h" => self.set_bool_setting("clock-24h", flag("enabled")),
             "set-clean-urls" => self.set_bool_setting("clean-urls", flag("enabled")),
+            "set-autofill-enabled" => self.set_bool_setting("autofill", flag("enabled")),
             "set-custom-filters" => self.set_custom_filters(&text_value("value")),
             "add-custom-bang" => {
                 let keyword = text_value("keyword");
@@ -2393,6 +2891,48 @@ impl App {
             "set-sync-enabled" => self.set_sync_enabled(flag("enabled")),
             "regenerate-sync-code" => self.regenerate_sync_code(),
             "forget-sync-devices" => self.forget_sync_devices(),
+            "set-sync-clipboard" => self.set_sync_clipboard(flag("enabled")),
+            "set-sync-shares" => self.set_bool_setting("sync-shares", flag("enabled")),
+            "share-add" => self.add_share(&text_value("text"), &text_value("url"), &text_value("title")),
+            "share-current-tab" => self.share_current_tab(),
+            "share-remove" => self.remove_share(&text_value("id")),
+            "share-open" => self.open_share(&text_value("id")),
+            "clipboard-copy" => self.copy_synced_clipboard(),
+            "vault-add-login" => {
+                let login = vault::VaultLogin {
+                    url: text_value("url"),
+                    username: text_value("username"),
+                    password: text_value("password"),
+                    title: text_value("title"),
+                };
+                match vault::normalize_login(&login) {
+                    Some(clean) => {
+                        if self.vault.add_login(&clean) {
+                            let _ = self.vault.save();
+                            self.vault_notice = "Login saved to the encrypted vault.".to_string();
+                        } else {
+                            self.vault_notice = "That login is already in the vault.".to_string();
+                        }
+                    }
+                    None => {
+                        self.vault_notice =
+                            "Could not save: check the site URL and field lengths.".to_string();
+                    }
+                }
+                self.broadcast_config();
+                self.refresh_ui();
+            }
+            "vault-remove-login" => {
+                if let Some(index) = value.get("index").and_then(Value::as_u64) {
+                    if self.vault.remove_login(index as usize) {
+                        let _ = self.vault.save();
+                        self.vault_notice = "Login removed from the vault.".to_string();
+                    }
+                }
+                self.broadcast_config();
+                self.refresh_ui();
+            }
+            "vault-import" => self.import_vault_file(),
             "download-pause" => {
                 if let Some(id) = value.get("id").and_then(Value::as_u64) {
                     self.downloads.pause(id);
@@ -2621,9 +3161,15 @@ impl App {
             update: self.update.info(&self.settings, env!("CARGO_PKG_VERSION")),
             sync: sync::SyncInfo::from_settings(
                 &self.settings,
+                &self.vault,
                 self.sync_server.is_some(),
                 self.sync_error.as_deref(),
             ),
+            autofill_enabled: self.settings.autofill_enabled,
+            autofill_hello: self.hello_status.clone(),
+            vault_logins: self.vault.summaries(),
+            vault_profiles: self.vault.profiles.len(),
+            vault_notice: self.vault_notice.clone(),
             history: history_entries,
             history_total,
             downloads,
@@ -2781,6 +3327,110 @@ impl App {
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Fullscreen (HTML5 video / streaming sites)
+    // -------------------------------------------------------------------------
+
+    fn handle_fullscreen_changed(&mut self, tab_id: u64, fullscreen: bool) {
+        if let Some(tab) = self.tab_mut(tab_id) {
+            tab.wants_fullscreen = fullscreen;
+        }
+        let active_id = self.active_tab().map(|tab| tab.id);
+        if fullscreen {
+            if active_id == Some(tab_id) {
+                self.enter_fullscreen(tab_id);
+            }
+        } else if self.fullscreen_tab == Some(tab_id) {
+            self.exit_fullscreen();
+        }
+    }
+
+    pub fn enter_fullscreen(&mut self, tab_id: u64) {
+        if self.fullscreen {
+            return;
+        }
+        self.hide_suggestions();
+        self.fullscreen = true;
+        self.fullscreen_tab = Some(tab_id);
+        unsafe {
+            let mut placement = WINDOWPLACEMENT {
+                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            if GetWindowPlacement(self.hwnd, &mut placement).is_ok() {
+                self.saved_placement = Some(placement);
+            }
+            let style = GetWindowLongPtrW(self.hwnd, GWL_STYLE);
+            self.saved_style = Some(style);
+            let monitor = MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(monitor, &mut info).as_bool() {
+                let r = info.rcMonitor;
+                let borderless = (style
+                    & !(WS_CAPTION.0 as isize
+                        | WS_THICKFRAME.0 as isize
+                        | WS_MINIMIZEBOX.0 as isize
+                        | WS_MAXIMIZEBOX.0 as isize
+                        | WS_SYSMENU.0 as isize))
+                    | WS_POPUP.0 as isize
+                    | WS_VISIBLE.0 as isize;
+                let _ = SetWindowLongPtrW(self.hwnd, GWL_STYLE, borderless);
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    Some(HWND_TOP),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_FRAMECHANGED | SWP_NOOWNERZORDER,
+                );
+            }
+            let _ = ShowWindow(self.edit, SW_HIDE);
+        }
+        if let Some(webview) = self.tab_webview(tab_id) {
+            unsafe {
+                if let Some(controller) = self.tab(tab_id).and_then(|t| t.controller.as_ref()) {
+                    let _ = controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                }
+                let _ = webview;
+            }
+        }
+        self.resize_webviews();
+        self.invalidate_chrome();
+    }
+
+    pub fn exit_fullscreen(&mut self) {
+        if !self.fullscreen {
+            return;
+        }
+        self.fullscreen = false;
+        self.fullscreen_tab = None;
+        unsafe {
+            let _ = ShowWindow(self.edit, SW_SHOW);
+            if let Some(style) = self.saved_style.take() {
+                let _ = SetWindowLongPtrW(self.hwnd, GWL_STYLE, style);
+            }
+            if let Some(placement) = self.saved_placement.take() {
+                let _ = SetWindowPlacement(self.hwnd, &placement);
+                let _ = ShowWindow(self.hwnd, SHOW_WINDOW_CMD(placement.showCmd as i32));
+            }
+            let _ = SetWindowPos(
+                self.hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            );
+        }
+        self.resize_webviews();
+        self.invalidate_chrome();
+    }
+
     pub fn content_rect(&self) -> RECT {
         let mut client = RECT::default();
         unsafe {
@@ -2796,6 +3446,9 @@ impl App {
     }
 
     pub fn on_click(&mut self, x: i32, y: i32) -> Option<ui::MenuRequest> {
+        if self.fullscreen {
+            return None;
+        }
         let layout = self.layout();
         match ui::hit_test(&layout, x, y) {
             Hit::Tab(index) => {
@@ -2889,6 +3542,15 @@ impl App {
     }
 
     pub fn handle_shortcut(&mut self, virtual_key: i32) -> bool {
+        if self.fullscreen && virtual_key == VK_ESCAPE {
+            if let Some(tab_id) = self.fullscreen_tab {
+                if let Some(webview) = self.tab_webview(tab_id) {
+                    run_script(&webview, "try{document.exitFullscreen&&document.exitFullscreen();}catch(e){}");
+                }
+            }
+            self.exit_fullscreen();
+            return true;
+        }
         let ctrl = key_down(VK_CONTROL);
         let shift = key_down(0x10);
         let alt = key_down(VK_MENU);
@@ -2962,18 +3624,204 @@ impl App {
     }
 
     fn handle_edit_key(&mut self, virtual_key: i32) -> bool {
+        if self.suggest_visible && !self.suggest_items.is_empty() {
+            if virtual_key == VK_DOWN {
+                self.suggest_selected = (self.suggest_selected + 1) % self.suggest_items.len();
+                self.invalidate_suggestions();
+                return true;
+            }
+            if virtual_key == VK_UP {
+                let count = self.suggest_items.len();
+                self.suggest_selected = (self.suggest_selected + count - 1) % count;
+                self.invalidate_suggestions();
+                return true;
+            }
+            if virtual_key == VK_RETURN {
+                let index = self.suggest_selected.min(self.suggest_items.len() - 1);
+                self.accept_suggestion(index);
+                return true;
+            }
+            if virtual_key == VK_ESCAPE {
+                self.hide_suggestions();
+                return true;
+            }
+        }
         if virtual_key == VK_RETURN {
             let text = self.get_edit_text();
+            self.hide_suggestions();
             self.navigate_active(&text);
             self.focus_active_webview();
             return true;
         }
         if virtual_key == VK_ESCAPE {
+            self.hide_suggestions();
             self.sync_omnibox();
             self.focus_active_webview();
             return true;
         }
         self.handle_shortcut(virtual_key)
+    }
+
+    // -------------------------------------------------------------------------
+    // Omnibox suggestions (history + continue/search option)
+    // -------------------------------------------------------------------------
+
+    pub fn hide_suggestions(&mut self) {
+        if self.suggest_visible {
+            self.suggest_visible = false;
+            self.suggest_items.clear();
+            self.suggest_selected = 0;
+            unsafe {
+                let _ = ShowWindow(self.suggest_hwnd, SW_HIDE);
+            }
+        }
+    }
+
+    fn invalidate_suggestions(&self) {
+        unsafe {
+            let _ = InvalidateRect(Some(self.suggest_hwnd), None, false);
+        }
+    }
+
+    pub fn on_edit_changed(&mut self) {
+        if self.fullscreen {
+            self.hide_suggestions();
+            return;
+        }
+        let focused = unsafe { GetFocus() } == self.edit;
+        if !focused || !self.settings.suggestions_enabled {
+            self.hide_suggestions();
+            return;
+        }
+        let query = self.get_edit_text().trim().to_string();
+        if query.is_empty() {
+            self.hide_suggestions();
+            return;
+        }
+        let engine_name = SEARCH_ENGINES
+            .iter()
+            .find(|(id, _)| *id == self.settings.engine)
+            .map(|(_, name)| *name)
+            .unwrap_or("Google");
+        let looks_like_url = !query.contains(' ')
+            && (query.starts_with("http://")
+                || query.starts_with("https://")
+                || (query.contains('.') && !query.contains(' ')));
+        let mut items = Vec::new();
+        let (label, detail) = if looks_like_url {
+            (format!("Open {query}"), "Go to address".to_string())
+        } else {
+            (
+                format!("Search {engine_name} for \u{201c}{query}\u{201d}"),
+                "Continue with this search".to_string(),
+            )
+        };
+        items.push(SuggestItem {
+            kind: SuggestKind::Search,
+            label,
+            detail,
+            value: query.clone(),
+        });
+        let private = self.active_tab().map(|tab| tab.private).unwrap_or(false);
+        if !private {
+            for entry in self.history.suggest(&query, 7) {
+                let detail = entry.url.clone();
+                items.push(SuggestItem {
+                    kind: SuggestKind::History,
+                    label: entry.title,
+                    detail,
+                    value: entry.url,
+                });
+            }
+        }
+        self.suggest_items = items;
+        self.suggest_selected = 0;
+        self.position_suggestions();
+    }
+
+    fn position_suggestions(&mut self) {
+        if self.suggest_items.is_empty() {
+            self.hide_suggestions();
+            return;
+        }
+        let layout = self.layout();
+        let row_h = ((48.0 * self.scale).round() as i32).max(30);
+        let pad = ((5.0 * self.scale).round() as i32).max(2);
+        let height = self.suggest_items.len() as i32 * row_h + pad * 2;
+        let width = (layout.omnibox.right - layout.omnibox.left)
+            .max((360.0 * self.scale) as i32)
+            .min((layout.width - (16.0 * self.scale) as i32).max(120));
+        let mut origin = POINT {
+            x: layout.omnibox.left,
+            y: layout.edit.bottom + ((4.0 * self.scale) as i32),
+        };
+        unsafe {
+            let _ = ClientToScreen(self.hwnd, &mut origin);
+            let monitor = MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(monitor, &mut info).as_bool() {
+                let work = info.rcWork;
+                if origin.x + width > work.right {
+                    origin.x = (work.right - width).max(work.left);
+                }
+                if origin.x < work.left {
+                    origin.x = work.left;
+                }
+                if origin.y + height > work.bottom {
+                    origin.y = (work.bottom - height).max(work.top);
+                }
+            }
+            let _ = SetWindowPos(
+                self.suggest_hwnd,
+                Some(HWND_TOP),
+                origin.x,
+                origin.y,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+        self.suggest_visible = true;
+        self.invalidate_suggestions();
+    }
+
+    pub fn suggest_index_at(&self, y: i32) -> Option<usize> {
+        if self.suggest_items.is_empty() {
+            return None;
+        }
+        let row_h = ((48.0 * self.scale).round() as i32).max(30);
+        let pad = ((5.0 * self.scale).round() as i32).max(2);
+        if y < pad {
+            return None;
+        }
+        let index = ((y - pad) / row_h) as usize;
+        if index < self.suggest_items.len() {
+            Some(index)
+        } else {
+            None
+        }
+    }
+
+    pub fn hover_suggestion(&mut self, y: i32) {
+        if let Some(index) = self.suggest_index_at(y) {
+            if index != self.suggest_selected {
+                self.suggest_selected = index;
+                self.invalidate_suggestions();
+            }
+        }
+    }
+
+    pub fn accept_suggestion(&mut self, index: usize) {
+        let Some(item) = self.suggest_items.get(index).cloned() else {
+            return;
+        };
+        self.hide_suggestions();
+        self.set_edit_text(&item.value);
+        self.navigate_active(&item.value);
+        self.focus_active_webview();
     }
 
     // -------------------------------------------------------------------------
@@ -2996,6 +3844,15 @@ impl App {
         self.process_update_events();
         // File download workers post the same wake-up message.
         self.process_download_events();
+        // Windows Hello availability + autofill verification results arrive
+        // on worker threads and wake the UI thread with the same message.
+        if let Some(status) = autofill::take_hello_status() {
+            self.hello_status = status;
+            self.broadcast_config();
+        }
+        for result in autofill::take_results() {
+            self.handle_autofill_result(result);
+        }
         fatal
     }
 
@@ -3006,6 +3863,7 @@ impl App {
                 self.on_controller_ready(tab_id, result, controller)
             }
             WebEvent::NavigationStarting { tab_id, uri, cleaned, cancel } => {
+                self.hide_suggestions();
                 self.handle_navigation_starting(tab_id, &uri, &cleaned, cancel);
                 None
             }
@@ -3095,6 +3953,10 @@ impl App {
                 }
                 None
             }
+            WebEvent::FullScreenChanged { tab_id, fullscreen } => {
+                self.handle_fullscreen_changed(tab_id, fullscreen);
+                None
+            }
             WebEvent::DownloadStarting {
                 tab_id,
                 url,
@@ -3179,9 +4041,6 @@ impl App {
     /// inputs are length/charset checked and CSS/JS passed back is always
     /// JSON-encoded before it reaches `ExecuteScript`.
     fn handle_content_message(&mut self, tab_id: u64, message: &str) {
-        if !self.settings.shields_enabled {
-            return;
-        }
         let eligible = self
             .tab(tab_id)
             .map(|tab| tab.internal.is_none())
@@ -3196,7 +4055,67 @@ impl App {
             return;
         };
         match kind {
+            // Autofill queries work independently of Shields. The host never
+            // trusts the page: the site host is always re-read from the tab's
+            // own URL and private tabs never install the bridge script.
+            "autofill-query" => {
+                if !self.settings.autofill_enabled {
+                    self.post_autofill_meta(tab_id, 0);
+                    return;
+                }
+                let Some(url) = self.current_tab_source(tab_id) else {
+                    return;
+                };
+                if !is_http_url(&url) {
+                    return;
+                }
+                let host = theme::host_of(&url);
+                let count = self.vault.matching_logins(&host).len();
+                self.post_autofill_meta(tab_id, count);
+            }
+            "autofill-request" => {
+                if !self.settings.autofill_enabled || self.autofill_pending {
+                    return;
+                }
+                let eligible = self
+                    .tab(tab_id)
+                    .map(|tab| !tab.private && tab.internal.is_none())
+                    .unwrap_or(false);
+                if !eligible {
+                    return;
+                }
+                let Some(url) = self.current_tab_source(tab_id) else {
+                    return;
+                };
+                if !is_http_url(&url) {
+                    return;
+                }
+                let host = theme::host_of(&url);
+                if host.is_empty() || self.vault.matching_logins(&host).is_empty() {
+                    return;
+                }
+                let request_id = value.get("requestId").and_then(Value::as_u64).unwrap_or(0);
+                let username_hint: String = value
+                    .get("usernameHint")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .take(120)
+                    .collect();
+                // Rate-limit Hello prompts so a busy page cannot spam them.
+                let now = Instant::now();
+                if let Some(last) = self.autofill_prompt_at.get(&tab_id) {
+                    if now.duration_since(*last).as_millis() < 1500 {
+                        return;
+                    }
+                }
+                self.autofill_prompt_at.insert(tab_id, now);
+                self.start_autofill_verification(tab_id, host, username_hint, request_id);
+            }
             "cosmetic-hello" | "cosmetic-ready" => {
+                if !self.settings.shields_enabled {
+                    return;
+                }
                 let Some(url) = self.current_tab_source(tab_id) else {
                     return;
                 };
@@ -3205,6 +4124,9 @@ impl App {
                 }
             }
             "cosmetic-scan" => {
+                if !self.settings.shields_enabled {
+                    return;
+                }
                 let Some(url) = self.current_tab_source(tab_id) else {
                     return;
                 };
@@ -3796,6 +4718,35 @@ fn resource_kind(context: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> ResourceKind {
 // ---------------------------------------------------------------------------
 
 pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let is_suggest_popup = with_app(|app| app.suggest_hwnd == hwnd).unwrap_or(false);
+    if is_suggest_popup {
+        match msg {
+            WM_MOUSEACTIVATE => return LRESULT(3), // MA_NOACTIVATE
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_PAINT => {
+                let mut ps = PAINTSTRUCT::default();
+                let hdc = BeginPaint(hwnd, &mut ps);
+                with_app(|app| app.paint_suggestions(hdc));
+                let _ = EndPaint(hwnd, &ps);
+                return LRESULT(0);
+            }
+            WM_MOUSEMOVE => {
+                let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+                with_app(|app| app.hover_suggestion(y));
+                return LRESULT(0);
+            }
+            WM_LBUTTONDOWN => {
+                let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+                with_app(|app| {
+                    if let Some(index) = app.suggest_index_at(y) {
+                        app.accept_suggestion(index);
+                    }
+                });
+                return LRESULT(0);
+            }
+            _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
     match msg {
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
@@ -3807,6 +4758,7 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
         }
         WM_SIZE => {
             with_app(|app| {
+                app.hide_suggestions();
                 app.resize_webviews();
                 app.invalidate_chrome();
             });
@@ -3829,6 +4781,10 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
+        clipboard::WM_CLIPBOARDUPDATE => {
+            with_app(|app| app.on_clipboard_update());
+            LRESULT(0)
+        }
         WM_GLOAM_EVENT => {
             let fatal = with_app(|app| app.drain_web_events()).flatten();
             if let Some(message) = fatal {
@@ -3841,8 +4797,20 @@ pub unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             let notification = ((wparam.0 >> 16) & 0xFFFF) as u32;
             if control_id == EDIT_ID {
                 match notification {
-                    EN_SETFOCUS | EN_KILLFOCUS | EN_CHANGE => {
+                    EN_SETFOCUS => {
                         with_app(|app| app.invalidate_chrome());
+                    }
+                    EN_KILLFOCUS => {
+                        with_app(|app| {
+                            app.hide_suggestions();
+                            app.invalidate_chrome();
+                        });
+                    }
+                    EN_CHANGE => {
+                        with_app(|app| {
+                            app.on_edit_changed();
+                            app.invalidate_chrome();
+                        });
                     }
                     _ => {}
                 }

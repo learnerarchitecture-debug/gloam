@@ -24,13 +24,13 @@
 
 .EXAMPLE
     .\build-installer.ps1
-    .\build-installer.ps1 -Version 1.4.2 -SkipBuild
+    .\build-installer.ps1 -Version 1.5.0 -SkipBuild
     .\build-installer.ps1 -TrustCertificate
     .\build-installer.ps1 -SkipSign
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "1.4.2",
+    [string]$Version = "1.5.0",
     [string]$Build = "0",
     [switch]$SkipBuild,
     [switch]$SkipSign,

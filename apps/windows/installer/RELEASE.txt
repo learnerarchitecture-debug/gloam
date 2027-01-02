@@ -1,4 +1,4 @@
-GLOAM 1.4.2 - WINDOWS
+GLOAM 1.5.0 - WINDOWS
 =====================
 
 Thank you for trying Gloam.
@@ -13,7 +13,7 @@ WHAT THIS IS
   a full Chromium fork; the long-term engine direction is a full Chromium
   fork with adblock-rust, as described in docs\V1.1_ROADMAP.md.
 
-WHAT WORKS IN 1.4.2
+WHAT WORKS IN 1.5.0
   - Tabs, omnibox, back / forward / reload / home, bookmarks, menu shortcuts
   - Download Guard: every download is classified locally (offline; nothing
     leaves your PC) by file type. Executables, scripts, installers, disk
@@ -74,17 +74,38 @@ WHAT WORKS IN 1.4.2
     (shields, custom filter rules, URL cleaning, history recording, pop-ups,
     GPC/DNT), Android sync, browsing data clearing, updates, shortcuts, reset
     options and About
-  - Local-network Android sync (protocol v2): Settings > Device sync turns on
+  - Passwords & autofill: a DPAPI-protected local vault (Settings > Passwords
+    & autofill, stored in %LOCALAPPDATA%\Gloam\vault.dat so only your Windows
+    account can read it). Add logins by hand or import them from Chrome,
+    Edge, Brave, Firefox and spreadsheet exports (CSV, TSV, JSON, XLSX ?
+    parsed locally, never uploaded). On login forms in normal tabs a quiet
+    Gloam chip appears when a login is saved for the site; tapping it opens
+    the Windows Hello prompt (PIN, face or fingerprint) and only then is the
+    matching site's username and password filled ? the page never sees the
+    vault, private tabs are never autofilled, and prompts are rate-limited.
+  - Local-network Android sync (protocol v3): Settings > Device sync turns on
     a private endpoint on your local network. Pair the Gloam Android app once
     with the one-time code (the code is consumed at pairing); afterwards the
     phone authenticates with its own long-lived device token and bookmarks
     and history merge both ways over Wi-Fi. The phone's quick notes are
     synced too (phone-authoritative: each sync replaces this PC's copy, so
     phone deletions propagate) and shown read-only in the Phone notes widget
-    on the new-tab page. An opt-in encrypted vault envelope from the phone is
-    stored verbatim (opaque; never parsed, decrypted or displayed on Windows)
-    and echoed back. Older sync clients keep working. Paired devices can be
-    forgotten at any time. No account, no cloud relay and no telemetry.
+    on the new-tab page. Encrypted vault sync is bi-directional: Windows
+    decrypts the phone's envelope with the paired device token, merges the
+    logins into the local DPAPI vault and sends the merged vault back, so
+    passwords move both ways automatically. Envelopes are decrypted only in
+    memory during a sync and are never stored in the clear. Two opt-in
+    mirrors round it out: clipboard sync (latest copied text, newer wins)
+    and share sync (links/text shared between devices, merged by id). Older
+    sync clients keep working. Paired devices can be forgotten at any time.
+    No account, no cloud relay and no telemetry.
+  - True fullscreen for streaming sites: entering HTML5 fullscreen on
+    YouTube, Netflix and friends hides every piece of Gloam chrome and the
+    window frame; leaving fullscreen restores the toolbar, tabs and omnibox.
+  - History-backed suggestions while you type in the omnibox and on the
+    start page, including a continue-as-search row (Settings > Privacy to
+    turn off; private tabs never see history suggestions).
+  - A calmer new tab: the branding header is gone.
   - Auto-update through GitHub: Gloam checks the public repository
     learnerarchitecture-debug/gloam for newer Releases at startup and via
     menu > Check for updates (which opens Settings > Updates and checks
@@ -96,10 +117,20 @@ WHAT WORKS IN 1.4.2
     after a successful install; cancelling the installer keeps it for retry.
     The latest Release is published there; future Releases with a higher tag
     are detected automatically.
-  - What's new in 1.4.2: this Windows build adds Download Guard (local,
-    offline file-type risk check with confirmation prompts and Downloads hub
-    risk badges). Android 1.4.2 adds the same Download Guard with a
-    confirmation sheet and panel warnings. 1.4.1 (carried over): the Windows
+  - What's new in 1.5.0 (Windows): password vault with Windows Hello-gated
+    autofill and browser/spreadsheet import, bi-directional encrypted vault
+    sync plus opt-in clipboard and share sync with the Android app, true
+    fullscreen for streaming sites, history-backed typing suggestions, and a
+    cleaner new tab (no branding header).
+  - What's new in 1.5.0 (Android): the same encrypted vault now exchanges
+    with Windows both ways (logins merge automatically), a share-sheet
+    target that feeds the share inbox, clipboard sync with echo protection,
+    XLSX import for the vault, biometric-gated autofill hardening,
+    history-backed suggestions, auto-dismissing keyboard after search,
+    fullscreen video without chrome, and a cleaner new tab.
+  - What's new in 1.4.2 (carried over): Download Guard on both platforms
+    (local, offline file-type risk check with confirmation prompts and
+    Downloads hub risk badges). 1.4.1 (carried over): the Windows
     Downloads hub (gloam://downloads, menu > Downloads, Ctrl+J) with
     per-file live progress, speed/ETA, connection count and source page, plus
     faster multi-connection downloads (up to six parallel HTTP Range
@@ -125,7 +156,8 @@ WHAT WORKS IN 1.4.2
     successful update install. Windows and Android stay version-matched so
     earlier installs detect and auto-update.
   - Local-only storage under %LOCALAPPDATA%\Gloam (settings.json, history.json,
-    session.json, WebView2 profile). No telemetry is collected.
+    session.json, the DPAPI-protected vault.dat, WebView2 profile). No
+    telemetry is collected.
 
 REQUIREMENTS
   - Windows 10 (1809+) or Windows 11, 64-bit
@@ -146,9 +178,11 @@ GOOD TO KNOW
     be removed client-side. The bundled filter lists are a snapshot; there is
     no signed component-update pipeline yet.
   - Sync is local-network only (your PC and phone on the same Wi-Fi, or USB
-    with adb reverse). It is not a cloud sync service and does not sync tabs.
-    Synced vault data is an opaque encrypted envelope the phone opts into;
-    Windows cannot decrypt or display it.
+    with adb reverse). It is not a cloud sync service and does not sync
+    tabs. Vault envelopes are encrypted with the paired device token and are
+    decrypted only in memory during a sync; the local vault stays sealed
+    with Windows DPAPI. Clipboard and share sync are opt-in and never
+    involve private windows.
   - Gloam for Android is a WebView-based browser shell with a matching
     one-time pairing sync client, not a full Chromium fork yet.
   - Still on the roadmap: full Chromium fork, maintained DNS/DoH/DoT,

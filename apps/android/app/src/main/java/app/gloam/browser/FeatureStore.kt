@@ -328,6 +328,16 @@ class FeatureStore private constructor(context: Context) {
         get() = sp.getBoolean(KEY_VAULT_SYNC, false)
         set(value) = sp.edit().putBoolean(KEY_VAULT_SYNC, value).apply()
 
+    /** Opt-in: mirror the latest copied text with Gloam on Windows. */
+    var clipboardSyncEnabled: Boolean
+        get() = sp.getBoolean(KEY_CLIPBOARD_SYNC, false)
+        set(value) = sp.edit().putBoolean(KEY_CLIPBOARD_SYNC, value).apply()
+
+    /** Opt-in: exchange shared links/text with Gloam on Windows. */
+    var shareSyncEnabled: Boolean
+        get() = sp.getBoolean(KEY_SHARE_SYNC, false)
+        set(value) = sp.edit().putBoolean(KEY_SHARE_SYNC, value).apply()
+
     companion object {
         private const val KEY_SITE_PERMS = "site_permissions"
         private const val KEY_PRIVATE_PERMS = "private_permissions"
@@ -343,6 +353,8 @@ class FeatureStore private constructor(context: Context) {
         private const val KEY_PRIVATE_SECURE = "private_secure_recents"
         private const val KEY_DOWNLOAD_SORT = "download_auto_sort"
         private const val KEY_VAULT_SYNC = "vault_sync_enabled"
+        private const val KEY_CLIPBOARD_SYNC = "clipboard_sync_enabled"
+        private const val KEY_SHARE_SYNC = "share_sync_enabled"
 
         @Volatile
         private var instance: FeatureStore? = null

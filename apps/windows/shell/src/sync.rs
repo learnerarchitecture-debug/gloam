@@ -8,11 +8,14 @@
 //! code again.
 //!
 //! Protocol v1 exchanges bookmarks and browsing history. Protocol v2 (Gloam
-//! 1.4) adds two opt-in payloads: `notes` (the phone's quick-note pinboard,
-//! phone-owned so deletions propagate) and `vaultBlob` (an opaque AES-256-GCM
-//! envelope the phone encrypts with the paired device token; Windows stores
-//! and echoes it but can never decrypt it). v1 peers keep working; they simply
-//! omit the new fields, which default to empty.
+//! 1.4) adds `notes` (the phone's quick-note pinboard, phone-owned so
+//! deletions propagate) and `vaultBlob` (an AES-256-GCM envelope encrypted
+//! with the paired device token). Protocol v3 (Gloam 1.5) makes the vault
+//! exchange bi-directional: Windows decrypts the phone's envelope with the
+//! paired device token, merges it into its DPAPI-protected local vault, and
+//! returns a fresh envelope so logins move both ways automatically. v3 also
+//! adds opt-in `clipboard` and `shares` exchange. v1/v2 peers keep working;
+//! absent fields default to empty.
 //!
 //! There is no account, no cloud relay and no outbound connection: data moves
 //! directly over the LAN.
@@ -31,17 +34,20 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use sha2::Digest;
 use serde_json::{json, Value};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
 use crate::app::WM_GLOAM_EVENT;
+use crate::crypto;
 use crate::history::{self, History, HistoryEntry};
+use crate::vault::Vault;
 use crate::theme::{
     normalize_bookmark_url, sanitize_bookmark_title, Bookmark, Settings, MAX_BOOKMARKS,
 };
 
-pub const SYNC_PROTOCOL: u32 = 2;
+pub const SYNC_PROTOCOL: u32 = 3;
 pub const DEFAULT_SYNC_PORT: u16 = 47_823;
 /// Length of the one-time pairing code (shown grouped as `XXXX-XXXX-XXXX`).
 pub const TOKEN_LEN: usize = 12;
@@ -58,9 +64,15 @@ pub const MAX_INCOMING_NOTES: usize = 300;
 pub const MAX_STORED_NOTES: usize = 300;
 pub const MAX_NOTE_CHARS: usize = 4_000;
 pub const MAX_NOTE_URL_CHARS: usize = 2_000;
-/// Largest opaque vault envelope accepted from a paired phone. Windows only
-/// stores and echoes it; it never parses or decrypts the contents.
+/// Largest vault envelope accepted from a paired phone. Windows decrypts,
+/// merges and re-encrypts it with the paired device token in protocol v3.
 pub const MAX_VAULT_BLOB_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_INCOMING_SHARES: usize = 100;
+pub const MAX_STORED_SHARES: usize = 200;
+pub const MAX_SHARE_TEXT_CHARS: usize = 4_000;
+pub const MAX_SHARE_URL_CHARS: usize = 2_000;
+pub const MAX_SHARE_TITLE_CHARS: usize = 200;
+pub const MAX_CLIPBOARD_CHARS: usize = 16_000;
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const TOKEN_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -117,6 +129,30 @@ pub struct SyncNote {
     pub url: String,
 }
 
+/// A link/text shared between the phone and this PC (protocol v3). Merged
+/// additively by `id`; capped newest-first.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SyncShare {
+    pub id: String,
+    pub text: String,
+    pub url: String,
+    pub title: String,
+    /// Epoch milliseconds.
+    pub created_at: u64,
+}
+
+/// Latest clipboard text shared over the local sync link (protocol v3).
+/// Only exchanged when the user enables clipboard sync; private windows are
+/// never involved and copied text never leaves the LAN.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SyncClipboard {
+    pub text: String,
+    /// Epoch milliseconds set by the device that copied the text.
+    pub updated_at: u64,
+}
+
 /// Body of `POST /api/v1/sync`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
@@ -130,9 +166,14 @@ pub struct SyncPayload {
     /// Protocol v2: the phone's full notes list (phone-owned; replaces the
     /// stored copy so deletions propagate). Absent in v1 bodies.
     pub notes: Vec<SyncNote>,
-    /// Protocol v2: opaque encrypted vault envelope. Absent when vault sync
-    /// is off on the phone.
+    /// Protocol v2+: encrypted vault envelope (AES-256-GCM + PBKDF2 envelope
+    /// keyed with the paired device token). Absent when vault sync is off on
+    /// the phone.
     pub vault_blob: String,
+    /// Protocol v3: latest clipboard text when clipboard sync is enabled.
+    pub clipboard: Option<SyncClipboard>,
+    /// Protocol v3: shares known to the phone (additive merge by id).
+    pub shares: Vec<SyncShare>,
 }
 
 /// Safe device details exposed to the Settings page (never the token).
@@ -162,14 +203,21 @@ pub struct SyncInfo {
     pub last_bookmarks: u32,
     pub last_history: u32,
     pub last_notes: u32,
-    /// True when an encrypted vault envelope from the phone is stored. The
-    /// envelope itself is never sent to the Settings page.
+    /// True when this PC has vault entries or a stored envelope fallback.
     pub vault_stored: bool,
+    pub vault_logins: usize,
+    pub vault_profiles: usize,
+    /// Protocol v3 clipboard/share sync toggles and inbox summary.
+    pub clipboard_sync: bool,
+    pub shares_sync: bool,
+    pub clipboard_stored: bool,
+    pub clipboard_preview: String,
+    pub shares: Vec<SyncShare>,
     pub error: String,
 }
 
 impl SyncInfo {
-    pub fn from_settings(settings: &Settings, running: bool, error: Option<&str>) -> Self {
+    pub fn from_settings(settings: &Settings, vault: &Vault, running: bool, error: Option<&str>) -> Self {
         let enabled = settings.sync_enabled;
         let token_display = if enabled && settings.sync_token.len() == TOKEN_LEN {
             format_token(&settings.sync_token)
@@ -197,7 +245,14 @@ impl SyncInfo {
             last_bookmarks: settings.sync_last_bookmarks,
             last_history: settings.sync_last_history,
             last_notes: settings.sync_last_notes,
-            vault_stored: !settings.sync_vault_blob.is_empty(),
+            vault_stored: !vault.is_empty() || !settings.sync_vault_blob.is_empty(),
+            vault_logins: vault.logins.len(),
+            vault_profiles: vault.profiles.len(),
+            clipboard_sync: settings.sync_clipboard,
+            shares_sync: settings.sync_shares_enabled,
+            clipboard_stored: !settings.sync_clipboard_text.is_empty(),
+            clipboard_preview: clipboard_preview(&settings.sync_clipboard_text),
+            shares: settings.sync_shares.clone(),
             error: error.unwrap_or("").to_string(),
         }
     }
@@ -434,6 +489,144 @@ pub fn clean_notes(notes: &mut Vec<SyncNote>) {
     });
     merged.truncate(MAX_STORED_NOTES);
     *notes = merged;
+}
+
+// ---------------------------------------------------------------------------
+// Protocol v3 helpers: clipboard + shares
+// ---------------------------------------------------------------------------
+
+pub fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn clipboard_preview(text: &str) -> String {
+    let single: String = text
+        .chars()
+        .map(|c| if c == '\n' || c == '\r' || c == '\t' { ' ' } else { c })
+        .filter(|c| !c.is_control())
+        .take(90)
+        .collect();
+    single.trim().to_string()
+}
+
+/// Clean clipboard text received from a paired phone (NULs dropped, length capped).
+pub fn clean_clipboard(raw: &SyncClipboard) -> SyncClipboard {
+    let text: String = raw
+        .text
+        .chars()
+        .filter(|c| *c != '\0')
+        .take(MAX_CLIPBOARD_CHARS)
+        .collect();
+    SyncClipboard {
+        text,
+        updated_at: raw.updated_at,
+    }
+}
+
+fn hex_of(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// Clean/normalize one share. If the id is empty a deterministic id derived
+/// from the content is used so duplicate shares converge across devices.
+pub fn clean_share(raw: &SyncShare) -> Option<SyncShare> {
+    let text: String = raw
+        .text
+        .trim()
+        .chars()
+        .filter(|c| *c != '\0')
+        .take(MAX_SHARE_TEXT_CHARS)
+        .collect();
+    let url: String = raw
+        .url
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control() && !c.is_whitespace())
+        .take(MAX_SHARE_URL_CHARS)
+        .collect();
+    let title: String = raw
+        .title
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_SHARE_TITLE_CHARS)
+        .collect();
+    if text.is_empty() && url.is_empty() {
+        return None;
+    }
+    let url = if url.starts_with("http://") || url.starts_with("https://") {
+        url
+    } else {
+        String::new()
+    };
+    let mut id: String = raw
+        .id
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(64)
+        .collect();
+    if id.is_empty() {
+        let digest = hex_of(&sha2::Sha256::digest(format!("{url}\n{text}").as_bytes()));
+        id = format!("s{}", &digest[..24.min(digest.len())]);
+    }
+    Some(SyncShare {
+        id,
+        text,
+        url,
+        title,
+        created_at: raw.created_at,
+    })
+}
+
+/// Merge incoming shares into the local list additively (dedupe by id,
+/// newest `created_at` wins) and cap newest-first.
+pub fn merge_shares(local: &mut Vec<SyncShare>, incoming: &[SyncShare]) {
+    let mut by_id: std::collections::HashMap<String, SyncShare> = std::collections::HashMap::new();
+    for raw in local.iter().chain(incoming.iter().take(MAX_INCOMING_SHARES)) {
+        let Some(share) = clean_share(raw) else {
+            continue;
+        };
+        match by_id.get(&share.id) {
+            Some(existing) if existing.created_at >= share.created_at => {}
+            _ => {
+                by_id.insert(share.id.clone(), share);
+            }
+        }
+    }
+    let mut merged: Vec<SyncShare> = by_id.into_values().collect();
+    merged.sort_by(|a, b| {
+        b.created_at
+            .cmp(&a.created_at)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    merged.truncate(MAX_STORED_SHARES);
+    *local = merged;
+}
+
+/// Create a new share authored on this PC with a unique id.
+pub fn new_share(text: &str, url: &str, title: &str) -> Option<SyncShare> {
+    let now = now_millis();
+    let mut random = crypto::random_bytes(5).ok()?;
+    let mut id = format!("w{now:x}");
+    for byte in &random {
+        id.push(char::from_digit((byte & 0x0F) as u32, 16).unwrap_or('0'));
+    }
+    random.clear();
+    clean_share(&SyncShare {
+        id,
+        text: text.to_string(),
+        url: url.to_string(),
+        title: title.to_string(),
+        created_at: now,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -922,21 +1115,44 @@ fn auth_error() -> (u16, &'static str, String) {
 }
 
 /// Build the response for `GET /api/v1/snapshot`. Marks the paired device's
-/// last-sync timestamp when `touch` is true.
+/// last-sync timestamp when `touch` is true. In protocol v3 the local vault is
+/// encrypted with the requesting device's token so a freshly paired phone can
+/// pull Windows logins immediately.
 pub fn snapshot_response(
     auth: &str,
     settings: &mut Settings,
     history: &History,
+    vault: &Vault,
     version: &str,
     touch: bool,
 ) -> Result<Value, (u16, &'static str, String)> {
     let Some(index) = device_index_for_token(settings, auth) else {
         return Err(auth_error());
     };
+    let device_token = settings.sync_paired_devices[index].token.clone();
     let now = history::now_unix();
     if touch {
         settings.sync_paired_devices[index].last_sync_at = now;
     }
+    let vault_blob = if !vault.is_empty() {
+        crypto::encrypt_envelope(&vault.to_json(), &device_token, crypto::DEFAULT_ITERATIONS)
+            .unwrap_or_default()
+    } else {
+        settings.sync_vault_blob.clone()
+    };
+    let clipboard = if settings.sync_clipboard {
+        json!({
+            "text": settings.sync_clipboard_text,
+            "updatedAt": settings.sync_clipboard_at,
+        })
+    } else {
+        json!({ "text": "", "updatedAt": 0 })
+    };
+    let shares = if settings.sync_shares_enabled {
+        settings.sync_shares.clone()
+    } else {
+        Vec::new()
+    };
     Ok(json!({
         "ok": true,
         "protocol": SYNC_PROTOCOL,
@@ -948,17 +1164,25 @@ pub fn snapshot_response(
         "history": history.entries(),
         "historyTotal": history.len(),
         "notes": settings.sync_notes,
-        "vaultBlob": settings.sync_vault_blob,
+        "vaultBlob": vault_blob,
+        "clipboard": clipboard,
+        "shares": shares,
+        "settings": {
+            "clipboardSync": settings.sync_clipboard,
+            "sharesSync": settings.sync_shares_enabled,
+        },
     }))
 }
 
 /// Authenticate a paired device and merge a `/api/v1/sync` payload into the
-/// local bookmarks and history. Returns the merged snapshot plus counts.
+/// local bookmarks, history, notes, vault, clipboard mirror and share list.
+/// Returns the merged snapshot plus counts.
 pub fn sync_response(
     auth: &str,
     payload: &SyncPayload,
     settings: &mut Settings,
     history: &mut History,
+    vault: &mut Vault,
     version: &str,
 ) -> Result<Value, (u16, &'static str, String)> {
     let Some(index) = device_index_for_token(settings, auth) else {
@@ -1002,9 +1226,17 @@ pub fn sync_response(
             format!("At most {MAX_INCOMING_HISTORY} history entries per sync"),
         ));
     }
+    if payload.shares.len() > MAX_INCOMING_SHARES {
+        return Err((
+            400,
+            "too_many_shares",
+            format!("At most {MAX_INCOMING_SHARES} shares per sync"),
+        ));
+    }
     // Capture the authenticated device before normalize() runs so cleanup
     // cannot shift list indexes; the token itself is never logged or echoed.
     let device_id = settings.sync_paired_devices[index].id.clone();
+    let device_token = settings.sync_paired_devices[index].token.clone();
     let stored_name = settings.sync_paired_devices[index].name.clone();
     let added_bookmarks = merge_bookmarks(&mut settings.bookmarks, &payload.bookmarks);
 
@@ -1031,12 +1263,84 @@ pub fn sync_response(
             }
         }
         settings.sync_notes = incoming_notes;
-        // Opaque vault envelope: stored verbatim and echoed on every snapshot
-        // and sync reply. Windows never parses or decrypts it.
-        if !payload.vault_blob.trim().is_empty() {
-            settings.sync_vault_blob = payload.vault_blob.trim().to_string();
+    }
+
+    // Protocol v3 vault exchange: decrypt with the paired device token, merge
+    // into the local DPAPI vault, and answer with a fresh envelope containing
+    // the merged vault so logins move both ways. v2 peers use the same
+    // envelope format, so they benefit too; if an old v2 envelope cannot be
+    // opened it is stored and echoed verbatim as before.
+    let mut added_vault_logins = 0usize;
+    let mut added_vault_profiles = 0usize;
+    let mut vault_envelope = String::new();
+    let received_vault = !payload.vault_blob.trim().is_empty();
+    if payload.protocol >= 2 {
+        if received_vault {
+            let incoming_blob = payload.vault_blob.trim();
+            if let Some(plain) = crypto::decrypt_envelope(incoming_blob, &device_token) {
+                let (logins, profiles) = vault.merge_json(&plain);
+                added_vault_logins = logins;
+                added_vault_profiles = profiles;
+                // Clear any legacy opaque fallback now that we can read the vault.
+                settings.sync_vault_blob.clear();
+                vault_envelope = crypto::encrypt_envelope(
+                    &vault.to_json(),
+                    &device_token,
+                    crypto::DEFAULT_ITERATIONS,
+                )
+                .unwrap_or_default();
+            } else if payload.protocol >= 3 {
+                return Err((
+                    400,
+                    "vault_unreadable",
+                    "The encrypted vault could not be opened with this paired device token. Re-pair the phone if Gloam was reset on either device.".to_string(),
+                ));
+            } else {
+                settings.sync_vault_blob = incoming_blob.to_string();
+                vault_envelope = incoming_blob.to_string();
+            }
+        } else if !settings.sync_vault_blob.is_empty() {
+            vault_envelope = settings.sync_vault_blob.clone();
         }
     }
+
+    // Protocol v3 clipboard exchange: last-writer-wins by millisecond stamp.
+    // Only exchanged when clipboard sync is enabled on this PC.
+    let mut clipboard = SyncClipboard::default();
+    if settings.sync_clipboard {
+        if let Some(raw) = &payload.clipboard {
+            let incoming = clean_clipboard(raw);
+            if !incoming.text.is_empty() {
+                let newer = incoming.updated_at >= settings.sync_clipboard_at;
+                let changed = incoming.text != settings.sync_clipboard_text;
+                if changed && (newer || settings.sync_clipboard_text.is_empty()) {
+                    settings.sync_clipboard_text = incoming.text;
+                    settings.sync_clipboard_at = incoming.updated_at.max(1);
+                }
+            }
+        }
+        clipboard = SyncClipboard {
+            text: settings.sync_clipboard_text.clone(),
+            updated_at: settings.sync_clipboard_at,
+        };
+    }
+
+    // Protocol v3 shares: additive merge by id (newest created_at wins).
+    let mut shares_added = 0usize;
+    if settings.sync_shares_enabled {
+        let before: HashSet<String> = settings.sync_shares.iter().map(|s| s.id.clone()).collect();
+        merge_shares(&mut settings.sync_shares, &payload.shares);
+        shares_added = settings
+            .sync_shares
+            .iter()
+            .filter(|share| !before.contains(&share.id))
+            .count();
+    }
+    let shares_response = if settings.sync_shares_enabled {
+        settings.sync_shares.clone()
+    } else {
+        Vec::new()
+    };
 
     settings.normalize();
     let notes_count = settings.sync_notes.len();
@@ -1059,6 +1363,7 @@ pub fn sync_response(
     settings.sync_last_bookmarks = added_bookmarks.min(u32::MAX as usize) as u32;
     settings.sync_last_history = added_history.min(u32::MAX as usize) as u32;
     settings.sync_last_notes = (notes_added + notes_updated).min(u32::MAX as usize) as u32;
+    settings.sync_last_shares = shares_added.min(u32::MAX as usize) as u32;
     Ok(json!({
         "ok": true,
         "paired": true,
@@ -1071,7 +1376,14 @@ pub fn sync_response(
             "bookmarks": payload.bookmarks.len(),
             "history": payload.history.len(),
             "notes": payload.notes.len(),
-            "vault": !payload.vault_blob.trim().is_empty(),
+            "vault": received_vault,
+            "clipboard": settings.sync_clipboard
+                && payload
+                    .clipboard
+                    .as_ref()
+                    .map(|c| !c.text.is_empty())
+                    .unwrap_or(false),
+            "shares": payload.shares.len(),
             "device": device_name,
         },
         "added": {
@@ -1080,18 +1392,24 @@ pub fn sync_response(
             "notes": notes_added,
             "notesUpdated": notes_updated,
             "notesStored": notes_count,
+            "vaultLogins": added_vault_logins,
+            "vaultProfiles": added_vault_profiles,
+            "shares": shares_added,
         },
         "bookmarks": settings.bookmarks,
         "history": history.entries(),
         "historyTotal": history.len(),
         "notes": settings.sync_notes,
-        "vaultBlob": settings.sync_vault_blob,
+        "vaultBlob": vault_envelope,
+        "clipboard": clipboard,
+        "shares": shares_response,
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vault::VaultLogin;
 
     #[test]
     fn tokens_format_and_match_case_insensitively() {
@@ -1195,10 +1513,10 @@ mod tests {
         assert_eq!(second.unwrap_err().1, "invalid_pairing_code");
 
         // The device token works for snapshot and sync without any pairing code.
-        let snapshot = snapshot_response(&device_token, &mut settings, &History::new(10), "1.1.0", true).unwrap();
+        let snapshot = snapshot_response(&device_token, &mut settings, &History::new(10), &Vault::default(), "1.1.0", true).unwrap();
         assert_eq!(snapshot["ok"], true);
         assert!(!settings.sync_token.is_empty() || settings.sync_paired_devices[0].last_sync_at > 0);
-        assert!(snapshot_response("WRONG", &mut settings, &History::new(10), "1.1.0", false).is_err());
+        assert!(snapshot_response("WRONG", &mut settings, &History::new(10), &Vault::default(), "1.1.0", false).is_err());
     }
 
     #[test]
@@ -1240,8 +1558,8 @@ mod tests {
             .to_string();
         assert_ne!(old_token, new_token);
         assert_eq!(settings.sync_paired_devices.len(), 2);
-        assert!(snapshot_response(&old_token, &mut settings, &History::new(10), "1.1.0", false).is_err());
-        assert!(snapshot_response(&new_token, &mut settings, &History::new(10), "1.1.0", false).is_ok());
+        assert!(snapshot_response(&old_token, &mut settings, &History::new(10), &Vault::default(), "1.1.0", false).is_err());
+        assert!(snapshot_response(&new_token, &mut settings, &History::new(10), &Vault::default(), "1.1.0", false).is_ok());
     }
 
     #[test]
@@ -1307,8 +1625,9 @@ mod tests {
             ],
             notes: Vec::new(),
             vault_blob: String::new(),
+            ..SyncPayload::default()
         };
-        let value = sync_response(&token, &payload, &mut settings, &mut history, "1.1.0").unwrap();
+        let value = sync_response(&token, &payload, &mut settings, &mut history, &mut Vault::default(), "1.1.0").unwrap();
         assert_eq!(value["ok"], true);
         assert_eq!(value["added"]["bookmarks"], 1);
         assert_eq!(value["added"]["history"], 1);
@@ -1323,7 +1642,7 @@ mod tests {
         assert!(settings.sync_enabled);
 
         // Unpaired token cannot sync.
-        let err = sync_response("NOPE", &payload, &mut settings, &mut history, "1.1.0").unwrap_err();
+        let err = sync_response("NOPE", &payload, &mut settings, &mut history, &mut Vault::default(), "1.1.0").unwrap_err();
         assert_eq!(err.1, "not_paired");
     }
 
@@ -1345,7 +1664,7 @@ mod tests {
             protocol: SYNC_PROTOCOL + 1,
             ..SyncPayload::default()
         };
-        assert!(sync_response(&token, &bad_protocol, &mut settings, &mut history, "1.1.0").is_err());
+        assert!(sync_response(&token, &bad_protocol, &mut settings, &mut history, &mut Vault::default(), "1.1.0").is_err());
         let bad_pair = PairRequest {
             protocol: SYNC_PROTOCOL + 1,
             code: generate_token(),
@@ -1368,7 +1687,7 @@ mod tests {
             ],
             ..SyncPayload::default()
         };
-        assert!(sync_response(&token, &too_many, &mut settings, &mut history, "1.1.0").is_err());
+        assert!(sync_response(&token, &too_many, &mut settings, &mut history, &mut Vault::default(), "1.1.0").is_err());
     }
 
     fn paired_settings() -> (Settings, String) {
@@ -1403,7 +1722,7 @@ mod tests {
             protocol: 1,
             ..SyncPayload::default()
         };
-        let v1_value = sync_response(&token, &v1, &mut settings, &mut history, "1.4.0").unwrap();
+        let v1_value = sync_response(&token, &v1, &mut settings, &mut history, &mut Vault::default(), "1.4.0").unwrap();
         assert_eq!(settings.sync_notes.len(), 1);
         assert_eq!(v1_value["ok"], true);
         assert_eq!(v1_value["notes"][0]["id"], "keep");
@@ -1449,7 +1768,7 @@ mod tests {
             vault_blob: vault.to_string(),
             ..SyncPayload::default()
         };
-        let value = sync_response(&token, &v2, &mut settings, &mut history, "1.4.0").unwrap();
+        let value = sync_response(&token, &v2, &mut settings, &mut history, &mut Vault::default(), "1.4.0").unwrap();
         assert_eq!(value["ok"], true);
         assert_eq!(settings.sync_notes.len(), 3);
         assert_eq!(settings.sync_notes[0].id, "n1");
@@ -1466,10 +1785,10 @@ mod tests {
         assert_eq!(value["received"]["vault"], true);
         assert_eq!(value["received"]["device"], "Pixel 8");
         assert_eq!(settings.sync_last_notes, 3);
-        assert_eq!(value["protocol"], 2);
+        assert_eq!(value["protocol"], SYNC_PROTOCOL);
 
         // Snapshot exposes the stored notes and blob for pairing/pull.
-        let snap = snapshot_response(&token, &mut settings, &history, "1.4.0", false).unwrap();
+        let snap = snapshot_response(&token, &mut settings, &history, &Vault::default(), "1.4.0", false).unwrap();
         assert_eq!(snap["notes"].as_array().unwrap().len(), 3);
         assert_eq!(snap["vaultBlob"], vault);
 
@@ -1481,7 +1800,7 @@ mod tests {
             ..SyncPayload::default()
         };
         let value2 =
-            sync_response(&token, &after_delete, &mut settings, &mut history, "1.4.0").unwrap();
+            sync_response(&token, &after_delete, &mut settings, &mut history, &mut Vault::default(), "1.4.0").unwrap();
         assert_eq!(settings.sync_notes.len(), 1);
         assert_eq!(value2["notes"].as_array().unwrap().len(), 1);
         assert_eq!(value2["added"]["notes"], 0);
@@ -1507,7 +1826,7 @@ mod tests {
             ..SyncPayload::default()
         };
         assert_eq!(
-            sync_response(&token, &too_many_notes, &mut settings, &mut history, "1.4.0")
+            sync_response(&token, &too_many_notes, &mut settings, &mut history, &mut Vault::default(), "1.4.0")
                 .unwrap_err()
                 .1,
             "too_many_notes"
@@ -1519,7 +1838,7 @@ mod tests {
             ..SyncPayload::default()
         };
         assert_eq!(
-            sync_response(&token, &too_big_vault, &mut settings, &mut history, "1.4.0")
+            sync_response(&token, &too_big_vault, &mut settings, &mut history, &mut Vault::default(), "1.4.0")
                 .unwrap_err()
                 .1,
             "vault_too_large"
@@ -1594,5 +1913,179 @@ mod tests {
         assert_eq!(parsed.notes[0].updated_at, 1_700_000_000_000);
         assert_eq!(parsed.notes[0].url, "https://example.com/");
         assert_eq!(parsed.vault_blob, r#"{"v":1,"ct":"abc"}"#);
+    }
+    // ------------------------------------------------------------- protocol v3
+
+    fn vault_blob_for(vault: &Vault, token: &str) -> String {
+        crate::crypto::encrypt_envelope(&vault.to_json(), token, 120_000).unwrap()
+    }
+
+    #[test]
+    fn protocol_v3_merges_and_returns_the_vault_both_ways() {
+        let (mut settings, token) = paired_settings();
+        let mut history = History::new(10);
+        let mut vault = Vault::default();
+        vault.logins.push(VaultLogin {
+            url: "https://pc.example/".into(),
+            username: "pc-user".into(),
+            password: "pc-pass".into(),
+            title: "PC".into(),
+        });
+
+        // The phone's vault (one new login + one overlapping update).
+        let mut phone_vault = Vault::default();
+        phone_vault.logins.push(VaultLogin {
+            url: "https://phone.example/".into(),
+            username: "phone-user".into(),
+            password: "phone-pass".into(),
+            title: "Phone".into(),
+        });
+        phone_vault.logins.push(VaultLogin {
+            url: "https://pc.example/".into(),
+            username: "pc-user".into(),
+            password: "new-pc-pass".into(),
+            title: "PC".into(),
+        });
+        let payload = SyncPayload {
+            protocol: SYNC_PROTOCOL,
+            vault_blob: vault_blob_for(&phone_vault, &token),
+            ..SyncPayload::default()
+        };
+        let value = sync_response(&token, &payload, &mut settings, &mut history, &mut vault, "1.5.0").unwrap();
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["protocol"], 3);
+        assert_eq!(value["received"]["vault"], true);
+        // One brand-new login; the overlapping one was updated in place.
+        assert_eq!(value["added"]["vaultLogins"], 1);
+        // Both logins merged; the overlapping one was updated in place.
+        assert_eq!(vault.logins.len(), 2);
+        let pc = vault.logins.iter().find(|l| l.username == "pc-user").unwrap();
+        assert_eq!(pc.password, "new-pc-pass");
+        // The legacy opaque fallback is no longer needed once readable.
+        assert!(settings.sync_vault_blob.is_empty());
+        // The response envelope contains the merged vault and opens with the token.
+        let envelope = value["vaultBlob"].as_str().unwrap().to_string();
+        assert!(crate::crypto::is_envelope(&envelope));
+        let plain = crate::crypto::decrypt_envelope(&envelope, &token).unwrap();
+        let merged = Vault::from_portable_json(&plain).unwrap();
+        assert_eq!(merged.logins.len(), 2);
+        // A fresh snapshot serves the local vault to the paired phone.
+        let snap = snapshot_response(&token, &mut settings, &history, &vault, "1.5.0", false).unwrap();
+        let snap_envelope = snap["vaultBlob"].as_str().unwrap().to_string();
+        let snap_plain = crate::crypto::decrypt_envelope(&snap_envelope, &token).unwrap();
+        assert_eq!(Vault::from_portable_json(&snap_plain).unwrap().logins.len(), 2);
+    }
+
+    #[test]
+    fn protocol_v3_rejects_unreadable_vault_envelopes() {
+        let (mut settings, token) = paired_settings();
+        let mut history = History::new(10);
+        let mut vault = Vault::default();
+        let payload = SyncPayload {
+            protocol: SYNC_PROTOCOL,
+            vault_blob: r#"{"v":1,"kdf":"pbkdf2-sha256","iter":120000,"salt":"c2FsdA==","iv":"aXY=","ct":"Y3Q="}"#.into(),
+            ..SyncPayload::default()
+        };
+        let err = sync_response(&token, &payload, &mut settings, &mut history, &mut vault, "1.5.0").unwrap_err();
+        assert_eq!(err.1, "vault_unreadable");
+    }
+
+    #[test]
+    fn protocol_v3_clipboard_is_newer_wins_and_only_when_enabled() {
+        let (mut settings, token) = paired_settings();
+        let mut history = History::new(10);
+        let mut vault = Vault::default();
+
+        // Clipboard sync off: the incoming clipboard is ignored.
+        let payload = SyncPayload {
+            protocol: SYNC_PROTOCOL,
+            clipboard: Some(SyncClipboard { text: "from phone".into(), updated_at: 500 }),
+            ..SyncPayload::default()
+        };
+        let value = sync_response(&token, &payload, &mut settings, &mut history, &mut vault, "1.5.0").unwrap();
+        assert!(settings.sync_clipboard_text.is_empty());
+        assert_eq!(value["received"]["clipboard"], false);
+        assert_eq!(value["clipboard"]["text"], "");
+
+        // Clipboard sync on: newer text wins; older text does not clobber it.
+        settings.sync_clipboard = true;
+        let newer = SyncPayload {
+            protocol: SYNC_PROTOCOL,
+            clipboard: Some(SyncClipboard { text: "newer text".into(), updated_at: 900 }),
+            ..SyncPayload::default()
+        };
+        let value = sync_response(&token, &newer, &mut settings, &mut history, &mut vault, "1.5.0").unwrap();
+        assert_eq!(settings.sync_clipboard_text, "newer text");
+        assert_eq!(value["received"]["clipboard"], true);
+        let older = SyncPayload {
+            protocol: SYNC_PROTOCOL,
+            clipboard: Some(SyncClipboard { text: "older text".into(), updated_at: 100 }),
+            ..SyncPayload::default()
+        };
+        sync_response(&token, &older, &mut settings, &mut history, &mut vault, "1.5.0").unwrap();
+        assert_eq!(settings.sync_clipboard_text, "newer text");
+
+        // The merged clipboard state is answered back to the phone.
+        let echo = SyncPayload { protocol: SYNC_PROTOCOL, ..SyncPayload::default() };
+        let value = sync_response(&token, &echo, &mut settings, &mut history, &mut vault, "1.5.0").unwrap();
+        assert_eq!(value["clipboard"]["text"], "newer text");
+        assert_eq!(value["clipboard"]["updatedAt"], 900);
+    }
+
+    #[test]
+    fn protocol_v3_shares_merge_additively_and_cap() {
+        let (mut settings, token) = paired_settings();
+        let mut history = History::new(10);
+        let mut vault = Vault::default();
+        let payload = SyncPayload {
+            protocol: SYNC_PROTOCOL,
+            shares: vec![
+                SyncShare { id: "s1".into(), text: "Read this".into(), url: "https://example.com/a".into(), title: "A".into(), created_at: 10 },
+                SyncShare { id: String::new(), text: "https://example.com/b".into(), ..SyncShare::default() },
+                SyncShare { id: "s1".into(), text: "Updated".into(), url: String::new(), title: "A2".into(), created_at: 50 },
+                SyncShare { id: "junk id!".into(), text: String::new(), url: String::new(), title: String::new(), ..SyncShare::default() },
+            ],
+            ..SyncPayload::default()
+        };
+        let value = sync_response(&token, &payload, &mut settings, &mut history, &mut vault, "1.5.0").unwrap();
+        assert_eq!(value["received"]["shares"], 4);
+        assert_eq!(settings.sync_shares.len(), 2);
+        // Newest created_at first; the id-less share got a deterministic content id.
+        assert_eq!(settings.sync_shares[0].id, "s1");
+        assert_eq!(settings.sync_shares[0].title, "A2");
+        assert!(settings.sync_shares[1].id.starts_with('s'));
+        // Re-sending the same shares adds nothing new.
+        let again = sync_response(&token, &payload, &mut settings, &mut history, &mut vault, "1.5.0").unwrap();
+        assert_eq!(again["added"]["shares"], 0);
+        assert_eq!(settings.sync_shares.len(), 2);
+        // Shares sync off: nothing merges and nothing is answered back.
+        settings.sync_shares_enabled = false;
+        let off = sync_response(&token, &payload, &mut settings, &mut history, &mut vault, "1.5.0").unwrap();
+        assert_eq!(off["shares"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn clean_share_extracts_urls_and_caps_fields() {
+        let share = clean_share(&SyncShare {
+            id: String::new(),
+            text: "  Look at https://example.com/long  ".into(),
+            url: " javascript:alert(1) ".into(),
+            title: "x".repeat(MAX_SHARE_TITLE_CHARS + 20),
+            created_at: 7,
+        })
+        .unwrap();
+        assert!(!share.id.is_empty());
+        assert!(share.url.is_empty(), "non-http urls are dropped");
+        assert_eq!(share.title.chars().count(), MAX_SHARE_TITLE_CHARS);
+        let url_share = clean_share(&SyncShare {
+            id: "w1".into(),
+            text: "Check this out".into(),
+            url: "https://example.com/page?a=1".into(),
+            title: "Page".into(),
+            created_at: 8,
+        })
+        .unwrap();
+        assert_eq!(url_share.url, "https://example.com/page?a=1");
+        assert!(clean_share(&SyncShare { id: String::new(), text: "   ".into(), url: String::new(), title: String::new(), created_at: 1 }).is_none());
     }
 }

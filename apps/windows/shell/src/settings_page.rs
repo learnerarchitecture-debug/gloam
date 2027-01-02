@@ -47,6 +47,7 @@ pub fn settings_page(config: &PageConfig) -> String {
         ("widgets", "Widgets & note"),
         ("history", "History"),
         ("privacy", "Privacy & security"),
+        ("passwords", "Passwords & autofill"),
         ("sync", "Device sync"),
         ("updates", "Updates"),
         ("data", "Reset & data"),
@@ -233,11 +234,49 @@ pub fn settings_page(config: &PageConfig) -> String {
 
 "##);
 
+    // ------------------------------------------------------------ Passwords
+    out.push_str(r##"<section class="panel" id="passwords" data-section="passwords">
+  <div class="panel-head"><div class="eyebrow">Passwords &amp; autofill</div><h2>Encrypted vault</h2><p>Saved logins and contact details are sealed with Windows DPAPI (only your Windows account can read them) and never leave this PC except through the opt-in encrypted sync envelope. Every autofill is gated by Windows Hello, and private tabs never autofill.</p></div>
+  <div class="row">
+    <div>
+      <div class="row-title">Password autofill</div>
+      <div class="row-desc">Shows a quiet Gloam chip on password forms when this PC has a login saved for the site. Tap it, verify with Windows Hello, and Gloam fills the username and password ? the page never sees the vault.</div>
+      <div class="hint" id="hello-status"></div>
+    </div>
+    <button class="switch" type="button" role="switch" aria-label="Password autofill" data-toggle="autofillEnabled"></button>
+  </div>
+  <div class="block">
+    <div class="row-title">Add a login</div>
+    <div class="field-row">
+      <input class="field" id="vault-url" type="text" placeholder="Site or URL (example.com)" spellcheck="false" aria-label="Site or URL">
+      <input class="field" id="vault-username" type="text" placeholder="Username or email" spellcheck="false" aria-label="Username">
+      <input class="field" id="vault-password" type="password" placeholder="Password" aria-label="Password">
+      <button class="btn primary" id="vault-add" type="button">Save login</button>
+    </div>
+  </div>
+  <div class="block">
+    <div class="row-title">Import</div>
+    <div class="row-desc">Import logins and contact details from Chrome, Edge, Brave, Firefox or any spreadsheet: CSV, TSV, JSON or XLSX exports (name, url, username, password). Files are parsed locally and never uploaded.</div>
+    <div class="field-row">
+      <button class="btn" id="vault-import" type="button">Import from file?</button>
+      <span class="hint" id="vault-counts"></span>
+    </div>
+  </div>
+  <div class="block">
+    <div class="row-title">Saved logins</div>
+    <div class="vault-list" id="vault-logins"></div>
+    <div class="hint">Passwords are only revealed inside the autofill flow after Windows Hello verification. Removing a login here also removes it from your synced devices.</div>
+  </div>
+  <div class="hint" id="vault-notice" hidden></div>
+</section>
+
+"##);
+
     // ---------------------------------------------------------------- Sync
     out.push_str(r##"<section class="panel" id="sync" data-section="sync">
-  <div class="panel-head"><div class="eyebrow">Device sync</div><h2>Android → Windows sync</h2><p>Pair your Android phone once with a one-time code, then bookmarks, browsing history, quick notes and an opt-in encrypted vault envelope stay in step over your local Wi-Fi. No account, no cloud relay and no telemetry.</p></div>
+  <div class="panel-head"><div class="eyebrow">Device sync</div><h2>Android → Windows sync</h2><p>Pair your Android phone once with a one-time code, then bookmarks, browsing history, quick notes, the encrypted password vault and (opt-in) the clipboard and shared links stay in step over your local Wi-Fi. No account, no cloud relay and no telemetry.</p></div>
   <div class="row">
-    <div><div class="row-title">Local sync server</div><div class="row-desc">Lets the Gloam Android app pair and sync bookmarks, history, notes (shown read-only on the start page) and the encrypted vault envelope. Off by default. A paired device authenticates with its own private token, so you never re-enter the pairing code on later syncs.</div></div>
+    <div><div class="row-title">Local sync server</div><div class="row-desc">Lets the Gloam Android app pair and sync bookmarks, history, notes (shown read-only on the start page), the encrypted vault and the opt-in clipboard/share mirror. Off by default. A paired device authenticates with its own private token, so you never re-enter the pairing code on later syncs.</div></div>
     <button class="switch" type="button" role="switch" aria-label="Local sync server" id="sync-toggle"></button>
   </div>
   <div class="sync-grid">
@@ -269,7 +308,7 @@ pub fn settings_page(config: &PageConfig) -> String {
   </div>
   <div class="block">
     <div class="row-title">Notes &amp; encrypted vault</div>
-    <div class="row-desc">The phone owns its quick notes, so each sync replaces this PC's copy (deletions on the phone propagate) and the newest ones appear on the new-tab page. Vault sync is opt-in on the phone: Windows stores the encrypted envelope unchanged and echoes it back so the phone can unlock it, but Windows can never read it.</div>
+    <div class="row-desc">The phone owns its quick notes, so each sync replaces this PC's copy (deletions on the phone propagate) and the newest ones appear on the new-tab page. Vault sync is opt-in on the phone and bi-directional: Gloam on Windows decrypts the phone's envelope with the paired device token, merges the logins into this PC's DPAPI-protected vault and sends the merged vault back, so passwords move both ways automatically.</div>
     <div class="sync-extra-grid">
       <div class="sync-card">
         <div class="sync-label">Phone notes</div>
@@ -280,7 +319,28 @@ pub fn settings_page(config: &PageConfig) -> String {
         <div class="sync-value" id="sync-vault-status">Not received</div>
       </div>
     </div>
-    <div class="hint">The vault envelope is opaque AES-256-GCM data encrypted on the phone with the paired device token. It is never displayed, parsed or decrypted on Windows.</div>
+    <div class="hint">The vault envelope is AES-256-GCM data keyed with the paired device token. It is decrypted only in memory during a sync and is never stored or displayed in the clear.</div>
+  </div>
+  <div class="block">
+    <div class="row-title">Clipboard &amp; sharing (opt-in)</div>
+    <div class="row-desc">Mirror the latest copied text and share links/text between this PC and your phone over the local sync link. Both start off; private windows are never involved and nothing leaves your LAN.</div>
+    <div class="row">
+      <div><div class="row-title">Clipboard sync</div><div class="row-desc">Copy on one device, paste on the other at the next sync.</div><div class="hint" id="clipboard-preview"></div></div>
+      <button class="switch" type="button" role="switch" aria-label="Clipboard sync" id="sync-clipboard-toggle"></button>
+    </div>
+    <div class="field-row" id="clipboard-actions" hidden>
+      <button class="btn ghost" id="clipboard-copy" type="button">Copy shared text to this PC</button>
+    </div>
+    <div class="row">
+      <div><div class="row-title">Share sync</div><div class="row-desc">Send links and text between devices (also from the Android share sheet).</div></div>
+      <button class="switch" type="button" role="switch" aria-label="Share sync" id="sync-shares-toggle"></button>
+    </div>
+    <div class="field-row">
+      <input class="field" id="share-text" type="text" placeholder="Share text or a link with your phone?" spellcheck="false" aria-label="Share text">
+      <button class="btn" id="share-send" type="button">Send</button>
+      <button class="btn ghost" id="share-current" type="button">Share current tab</button>
+    </div>
+    <div class="share-list" id="share-list"></div>
   </div>
   <div class="block">
     <div class="row-title">Sync activity</div>
@@ -365,7 +425,7 @@ pub fn settings_page(config: &PageConfig) -> String {
   <div>
     <div class="eyebrow">About</div>
     <h2>Gloam v{version}</h2>
-    <p>Developed by Ayush Gupta · © 2026 Ayush Gupta. A privacy-first, ad-free browser built for architecture. This Windows build runs on the Chromium WebView2 runtime with adblock-rust and the Gloam Shield filter suite, automatic updates, and local-network Android sync; a full Chromium fork remains on the roadmap. The installer and app are signed with a self-signed Gloam certificate (not a public CA), so SmartScreen may still warn.</p>
+    <p>Developed by Ayush Gupta · © 2026 Ayush Gupta. A privacy-first, ad-free browser built for architecture. This Windows build runs on the Chromium WebView2 runtime with adblock-rust and the Gloam Shield filter suite, a DPAPI-protected password vault with Windows Hello autofill, browser-export import, automatic updates, and local-network Android sync (bookmarks, history, notes, the encrypted vault and an opt-in clipboard/share mirror); a full Chromium fork remains on the roadmap. The installer and app are signed with a self-signed Gloam certificate (not a public CA), so SmartScreen may still warn.</p>
   </div>
   <button class="btn" type="button" data-open-page="about">Open About Gloam</button>
 </section>

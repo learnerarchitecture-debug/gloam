@@ -19,8 +19,13 @@ import java.util.concurrent.TimeUnit
  *
  * Protocol v2 adds two opt-in payloads on top of v1 (v1 peers simply ignore
  * them): `notes` (the quick-note pinboard, merged newer-wins) and `vaultBlob`
- * (an opaque AES-256-GCM envelope Windows stores and echoes but can never
- * read). Private browsing data is never part of either payload.
+ * (an AES-256-GCM envelope keyed with the paired device token).
+ *
+ * Protocol v3 (Gloam 1.5) makes the vault exchange bi-directional: Windows
+ * decrypts the phone's envelope, merges it into its local vault and returns a
+ * fresh envelope, so logins move both ways automatically. v3 also adds opt-in
+ * `clipboard` (last copied text, newer-wins) and `shares` (additive link/text
+ * inbox merged by id). Private browsing data is never part of any payload.
  *
  * Auth header: `X-Gloam-Device-Token: <32-char token>`. The endpoint is plain
  * HTTP on the local network; only the host:port the user paired with is ever
@@ -30,7 +35,7 @@ import java.util.concurrent.TimeUnit
  */
 object SyncClient {
 
-    const val PROTOCOL = 2
+    const val PROTOCOL = 3
 
     class SyncException(val code: String, message: String) : Exception(message)
 
@@ -52,7 +57,10 @@ object SyncClient {
         val bookmarks: List<Pair<String, String>>,
         val history: List<Triple<String, String, Long>>,
         val notes: List<NoteItem> = emptyList(),
-        val vaultBlob: String = ""
+        val vaultBlob: String = "",
+        val clipboardText: String = "",
+        val clipboardAt: Long = 0L,
+        val shares: List<ShareItem> = emptyList()
     )
 
     data class SyncResult(
@@ -61,11 +69,57 @@ object SyncClient {
         val receivedHistory: Int,
         val addedBookmarks: Int,
         val addedHistory: Int,
+        val addedVaultLogins: Int = 0,
+        val addedShares: Int = 0,
         val bookmarks: List<Pair<String, String>>,
         val history: List<Triple<String, String, Long>>,
         val notes: List<NoteItem> = emptyList(),
-        val vaultBlob: String = ""
+        val vaultBlob: String = "",
+        val clipboardText: String = "",
+        val clipboardAt: Long = 0L,
+        val shares: List<ShareItem> = emptyList()
     )
+
+    /**
+     * A link/text shared between the phone and Gloam on Windows (protocol
+     * v3). Merged additively by [id]; capped newest-first on both devices.
+     */
+    data class ShareItem(
+        val id: String,
+        val text: String,
+        val url: String = "",
+        val title: String = "",
+        val createdAt: Long = 0L
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("id", id)
+            .put("text", text)
+            .put("url", url)
+            .put("title", title)
+            .put("createdAt", createdAt)
+
+        companion object {
+            const val MAX_TEXT = 4000
+            const val MAX_URL = 2000
+            const val MAX_TITLE = 200
+
+            fun cleanId(raw: String): String =
+                raw.trim().filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(64)
+
+            fun fromJson(o: JSONObject): ShareItem {
+                val text = o.optString("text").trim().take(MAX_TEXT)
+                val url = o.optString("url").trim().take(MAX_URL)
+                    .takeIf { it.startsWith("http://") || it.startsWith("https://") }.orEmpty()
+                return ShareItem(
+                    id = cleanId(o.optString("id")),
+                    text = text,
+                    url = url,
+                    title = o.optString("title").trim().take(MAX_TITLE),
+                    createdAt = o.optLong("createdAt")
+                )
+            }
+        }
+    }
 
     // ------------------------------------------------------------------- ping
 
@@ -108,7 +162,10 @@ object SyncClient {
             bookmarks = parseBookmarks(json.optJSONArray("bookmarks")),
             history = parseHistory(json.optJSONArray("history")),
             notes = parseNotes(json.optJSONArray("notes")),
-            vaultBlob = json.optString("vaultBlob")
+            vaultBlob = json.optString("vaultBlob"),
+            clipboardText = json.optJSONObject("clipboard")?.optString("text").orEmpty(),
+            clipboardAt = json.optJSONObject("clipboard")?.optLong("updatedAt") ?: 0L,
+            shares = parseShares(json.optJSONArray("shares"))
         )
     }
 
@@ -127,7 +184,10 @@ object SyncClient {
         bookmarks: List<Pair<String, String>>,
         history: List<Triple<String, String, Long>>,
         notes: List<NoteItem> = emptyList(),
-        vaultBlob: String? = null
+        vaultBlob: String? = null,
+        clipboardText: String? = null,
+        clipboardAt: Long = 0L,
+        shares: List<ShareItem> = emptyList()
     ): SyncResult {
         val bmArray = JSONArray()
         for ((title, url) in bookmarks) {
@@ -148,6 +208,17 @@ object SyncClient {
             .put("history", hArray)
             .put("notes", noteArray)
         if (!vaultBlob.isNullOrBlank()) body.put("vaultBlob", vaultBlob)
+        if (!clipboardText.isNullOrBlank()) {
+            body.put(
+                "clipboard",
+                JSONObject()
+                    .put("text", clipboardText)
+                    .put("updatedAt", if (clipboardAt > 0) clipboardAt else System.currentTimeMillis())
+            )
+        }
+        val shareArray = JSONArray()
+        for (share in shares) shareArray.put(share.toJson())
+        body.put("shares", shareArray)
         val json = request("POST", host, port, "/api/v1/sync", body.toString(), token)
         val received = json.optJSONObject("received")
         val added = json.optJSONObject("added")
@@ -157,10 +228,15 @@ object SyncClient {
             receivedHistory = received?.optInt("history", 0) ?: 0,
             addedBookmarks = added?.optInt("bookmarks", 0) ?: 0,
             addedHistory = added?.optInt("history", 0) ?: 0,
+            addedVaultLogins = added?.optInt("vaultLogins", 0) ?: 0,
+            addedShares = added?.optInt("shares", 0) ?: 0,
             bookmarks = parseBookmarks(json.optJSONArray("bookmarks")),
             history = parseHistory(json.optJSONArray("history")),
             notes = parseNotes(json.optJSONArray("notes")),
-            vaultBlob = json.optString("vaultBlob")
+            vaultBlob = json.optString("vaultBlob"),
+            clipboardText = json.optJSONObject("clipboard")?.optString("text").orEmpty(),
+            clipboardAt = json.optJSONObject("clipboard")?.optLong("updatedAt") ?: 0L,
+            shares = parseShares(json.optJSONArray("shares"))
         )
     }
 
@@ -184,7 +260,7 @@ object SyncClient {
             doOutput = body != null
             useCaches = false
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "Gloam-Android/1.4.2")
+            setRequestProperty("User-Agent", "Gloam-Android/1.5.0")
             if (token != null) setRequestProperty("X-Gloam-Device-Token", token)
             if (body != null) {
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -250,6 +326,17 @@ object SyncClient {
             val o = arr.optJSONObject(i) ?: continue
             val note = NoteItem.fromJson(o)
             if (note.id.isNotEmpty() && note.text.isNotEmpty()) out.add(note)
+        }
+        return out
+    }
+
+    private fun parseShares(arr: JSONArray?): List<ShareItem> {
+        if (arr == null) return emptyList()
+        val out = ArrayList<ShareItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val share = ShareItem.fromJson(o)
+            if (share.text.isNotEmpty() || share.url.isNotEmpty()) out.add(share)
         }
         return out
     }

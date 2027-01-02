@@ -4,13 +4,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Builds the small in-page autofill helper injected into normal web pages.
+ * Builds the in-page autofill helper injected into normal web pages.
  *
- * The helper runs in an isolated Shadow DOM bar at the bottom of the page and
- * only fills fields after the user taps a suggestion. It never submits forms
- * and is never injected into private tabs/windows (MainActivity checks that
- * before calling). System password managers / Android autofill remain
- * available on WebView fields independently.
+ * Security model (v1.5.0):
+ *  - The document only ever receives labels + opaque option ids. Passwords and
+ *    saved profile values stay in the native process.
+ *  - Tapping a suggestion calls [Bridge.request], which verifies the tab's
+ *    current host and asks for Android biometric confirmation. Only after the
+ *    biometric succeeds does MainActivity evaluate [fillScript] with the one
+ *    selected credential; nothing is ever autofilled silently.
+ *  - Private tabs/windows never get the bridge or the helper, forms are never
+ *    submitted automatically, and the fill only runs after an explicit tap.
  *
  * Developed by Ayush Gupta · © 2026 Ayush Gupta
  */
@@ -18,44 +22,130 @@ object Autofill {
 
     private const val HOST_ID = "__gloam_autofill_host__"
 
+    data class Option(val id: String, val kind: String, val index: Int, val label: String)
+
+    /** Builds the option list (labels only — never secrets). */
+    fun options(url: String, logins: List<Vault.Login>, profiles: List<Vault.Profile>): JSONArray {
+        val arr = JSONArray()
+        for ((i, login) in logins.take(4).withIndex()) {
+            arr.put(
+                JSONObject()
+                    .put("id", "login:$i")
+                    .put("kind", "login")
+                    .put("index", i)
+                    .put("label", "Fill " + login.username.ifBlank { "saved login" })
+            )
+        }
+        for ((i, profile) in profiles.take(3).withIndex()) {
+            val label = profile.name.ifBlank { profile.email }.ifBlank { "contact details" }
+            arr.put(
+                JSONObject()
+                    .put("id", "profile:$i")
+                    .put("kind", "profile")
+                    .put("index", i)
+                    .put("label", "Fill $label")
+            )
+        }
+        return arr
+    }
+
+    /** Resolves an option id against the credentials captured for this page. */
+    fun resolve(
+        id: String,
+        logins: List<Vault.Login>,
+        profiles: List<Vault.Profile>
+    ): Option? {
+        val kind = id.substringBefore(':', "")
+        val index = id.substringAfter(':', "").toIntOrNull() ?: return null
+        return when (kind) {
+            "login" -> {
+                val login = logins.take(4).getOrNull(index) ?: return null
+                Option(id, kind, index, login.username.ifBlank { "saved login" })
+            }
+            "profile" -> {
+                val profile = profiles.take(3).getOrNull(index) ?: return null
+                val label = profile.name.ifBlank { profile.email }.ifBlank { "contact details" }
+                Option(id, kind, index, label)
+            }
+            else -> null
+        }
+    }
+
+    /**
+     * In-page helper with labels/ids only. Registers `__gloamAutofillFill` so
+     * the native side can deliver the selected credential after verification.
+     */
     fun scriptFor(url: String, logins: List<Vault.Login>, profiles: List<Vault.Profile>): String? {
         if (logins.isEmpty() && profiles.isEmpty()) return null
-        val loginArr = JSONArray()
-        for (login in logins.take(4)) {
-            loginArr.put(
-                JSONObject()
-                    .put("username", login.username)
-                    .put("password", login.password)
-                    .put("title", login.title)
-                    .put("url", login.url)
-            )
-        }
-        val profileArr = JSONArray()
-        for (profile in profiles.take(3)) {
-            profileArr.put(
-                JSONObject()
-                    .put("name", profile.name)
-                    .put("email", profile.email)
-                    .put("phone", profile.phone)
-                    .put("address", profile.address)
-                    .put("city", profile.city)
-                    .put("state", profile.state)
-                    .put("zip", profile.zip)
-                    .put("country", profile.country)
-                    .put("company", profile.company)
-            )
-        }
         val payload = JSONObject()
             .put("url", url)
-            .put("logins", loginArr)
-            .put("profiles", profileArr)
+            .put("options", options(url, logins, profiles))
             .toString()
             .replace("\u2028", "\\u2028")
             .replace("\u2029", "\\u2029")
-        return SCRIPT.replace("__PAYLOAD__", payload).replace("__HOST_ID__", HOST_ID)
+        return BAR_SCRIPT.replace("__PAYLOAD__", payload).replace("__HOST_ID__", HOST_ID)
     }
 
-    private val SCRIPT = """
+    /**
+     * Fill command evaluated only after biometric success. Carries just the
+     * single selected login or profile.
+     */
+    fun fillScript(id: String, logins: List<Vault.Login>, profiles: List<Vault.Profile>): String? {
+        val option = resolve(id, logins, profiles) ?: return null
+        val payload = JSONObject()
+        when (option.kind) {
+            "login" -> {
+                val login = logins[option.index]
+                payload.put(
+                    "login",
+                    JSONObject()
+                        .put("username", login.username)
+                        .put("password", login.password)
+                )
+            }
+            "profile" -> {
+                val p = profiles[option.index]
+                payload.put(
+                    "profile",
+                    JSONObject()
+                        .put("name", p.name)
+                        .put("email", p.email)
+                        .put("phone", p.phone)
+                        .put("address", p.address)
+                        .put("city", p.city)
+                        .put("state", p.state)
+                        .put("zip", p.zip)
+                        .put("country", p.country)
+                        .put("company", p.company)
+                )
+            }
+            else -> return null
+        }
+        val encoded = payload.toString()
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        return FILL_SCRIPT.replace("__PAYLOAD__", encoded).replace("__HOST_ID__", HOST_ID)
+    }
+
+    /** JavaScript interface exposed to normal tabs as `GloamAutofill`. */
+    internal class Bridge(
+        private val activity: MainActivity,
+        private val tab: MainActivity.Tab,
+        private val pageUrl: String,
+        private val logins: List<Vault.Login>,
+        private val profiles: List<Vault.Profile>
+    ) {
+        @android.webkit.JavascriptInterface
+        fun request(id: String?) {
+            val optionId = id?.trim().orEmpty()
+            if (optionId.isEmpty()) return
+            activity.runOnUiThread {
+                activity.handleAutofillRequest(tab, pageUrl, logins, profiles, optionId)
+            }
+        }
+    }
+
+    private val BAR_SCRIPT = """
 (function () {
   try {
     var data = __PAYLOAD__;
@@ -108,6 +198,11 @@ object Autofill {
         try { el.value = value; } catch (e2) {}
       }
       fire(el);
+    }
+
+    function removeHost() {
+      var host = document.getElementById(HOST_ID);
+      if (host && host.parentNode) host.parentNode.removeChild(host);
     }
 
     function findUserField(pw) {
@@ -184,6 +279,7 @@ object Autofill {
     function findProfileFields(profile) {
       var matched = [];
       var kinds = {};
+      var seen = {};
       inputs().forEach(function (el) {
         if (el.tagName !== "INPUT" && el.tagName !== "TEXTAREA") return;
         if (isPassword(el)) return;
@@ -194,32 +290,64 @@ object Autofill {
         }
         var kind = classifyField(el);
         if (!kind) return;
+        seen[kind] = true;
+        if (!profile) return;
         var value = profileValue(profile, kind);
         if (!value) return;
         matched.push({ el: el, value: value, kind: kind });
-        kinds[kind] = true;
       });
-      return Object.keys(kinds).length >= 2 ? matched : [];
+      if (!profile) return Object.keys(seen);
+      return Object.keys(kinds).length >= 0 ? matched : matched;
     }
 
-    var plan = [];
-    var pws = inputs().filter(isPassword);
-    if (pws.length && data.logins && data.logins.length) {
-      data.logins.forEach(function (login) {
-        plan.push({
-          label: "Fill " + (login.username || "saved login"),
-          apply: function () { fillLogin(login); }
-        });
+    function fillableProfileKinds() {
+      var kinds = {};
+      inputs().forEach(function (el) {
+        if (el.tagName !== "INPUT" && el.tagName !== "TEXTAREA") return;
+        if (isPassword(el)) return;
+        if (el.tagName === "INPUT") {
+          var t = (el.type || "text").toLowerCase();
+          if (["checkbox", "radio", "submit", "button", "file", "image", "hidden"].indexOf(t) >= 0) return;
+          if (t === "search") return;
+        }
+        var kind = classifyField(el);
+        if (kind) kinds[kind] = true;
       });
+      return Object.keys(kinds).length;
     }
-    (data.profiles || []).forEach(function (profile) {
-      var fields = findProfileFields(profile);
-      if (fields.length) {
-        plan.push({
-          label: "Fill " + (profile.name || profile.email || "contact details"),
-          apply: function () { fields.forEach(function (f) { setValue(f.el, f.value); }); }
-        });
-      }
+
+    window.__gloamAutofillFill = function (payload) {
+      try {
+        if (!payload) return;
+        if (payload.login) fillLogin(payload.login);
+        if (payload.profile) {
+          var matched = [];
+          var p = payload.profile;
+          inputs().forEach(function (el) {
+            if (el.tagName !== "INPUT" && el.tagName !== "TEXTAREA") return;
+            if (isPassword(el)) return;
+            if (el.tagName === "INPUT") {
+              var t = (el.type || "text").toLowerCase();
+              if (["checkbox", "radio", "submit", "button", "file", "image", "hidden", "search"].indexOf(t) >= 0) return;
+            }
+            var kind = classifyField(el);
+            if (!kind) return;
+            var value = profileValue(p, kind);
+            if (value) matched.push({ el: el, value: value });
+          });
+          matched.forEach(function (f) { setValue(f.el, f.value); });
+        }
+      } catch (e) {}
+      removeHost();
+    };
+
+    var plan = [];
+    var options = data.options || [];
+    var hasPasswords = inputs().filter(isPassword).length > 0;
+    var profileKinds = fillableProfileKinds();
+    options.forEach(function (opt) {
+      if (opt.kind === "login" && hasPasswords) plan.push(opt);
+      if (opt.kind === "profile" && profileKinds >= 2) plan.push(opt);
     });
     if (!plan.length) return;
 
@@ -260,12 +388,14 @@ object Autofill {
     close.type = "button";
     close.setAttribute("aria-label", "Dismiss autofill");
     close.textContent = "\u00D7";
-    close.addEventListener("click", function () {
-      if (host.parentNode) host.parentNode.removeChild(host);
-    });
+    close.addEventListener("click", removeHost);
     head.appendChild(brand);
     head.appendChild(close);
     wrap.appendChild(head);
+
+    var hint = document.createElement("div");
+    hint.className = "hint";
+    hint.textContent = "Encrypted on this device \u00B7 verify with biometrics to fill";
 
     var row = document.createElement("div");
     row.className = "row";
@@ -275,20 +405,36 @@ object Autofill {
       btn.type = "button";
       btn.textContent = item.label;
       btn.addEventListener("click", function () {
-        try { item.apply(); } catch (e) {}
-        if (host.parentNode) host.parentNode.removeChild(host);
+        var bridge = window.GloamAutofill;
+        if (!bridge || typeof bridge.request !== "function") { removeHost(); return; }
+        try {
+          Array.prototype.forEach.call(row.querySelectorAll("button"), function (b) { b.disabled = true; b.style.opacity = "0.6"; });
+          hint.textContent = "Waiting for biometric verification\u2026";
+          bridge.request(item.id);
+        } catch (e) { removeHost(); }
       });
       row.appendChild(btn);
     });
     wrap.appendChild(row);
-
-    var hint = document.createElement("div");
-    hint.className = "hint";
-    hint.textContent = "Encrypted on this device \u00B7 tap to fill, nothing is submitted automatically";
     wrap.appendChild(hint);
 
     root.appendChild(wrap);
     (document.body || document.documentElement).appendChild(host);
+  } catch (e) {}
+})();
+"""
+
+    private val FILL_SCRIPT = """
+(function () {
+  try {
+    var payload = __PAYLOAD__;
+    var HOST_ID = "__HOST_ID__";
+    if (typeof window.__gloamAutofillFill === "function") {
+      window.__gloamAutofillFill(payload);
+    } else {
+      var old = document.getElementById(HOST_ID);
+      if (old && old.parentNode) old.parentNode.removeChild(old);
+    }
   } catch (e) {}
 })();
 """

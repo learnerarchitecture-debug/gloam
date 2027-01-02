@@ -790,7 +790,6 @@ pub fn start_page(config: &PageConfig) -> String {
     ));
     out.push_str("<div class=\"glow\"></div><div class=\"grid-bg\"></div>\n<main>\n");
     out.push_str("<header class=\"topbar\">\n");
-    out.push_str("  <div class=\"brand\"><span class=\"brand-mark\">gloam</span><span class=\"tagline\">The quiet browser. Built for architecture.</span></div>\n");
     out.push_str("  <div class=\"top-actions\">");
     if config.private {
         out.push_str("<span class=\"pill private-pill\">Private tab</span>");
@@ -949,7 +948,6 @@ pub fn private_start_page(config: &PageConfig) -> String {
     ));
 
     out.push_str("<header class=\"topbar\">\n");
-    out.push_str("  <div class=\"brand\"><span class=\"brand-mark\">gloam</span><span class=\"tagline\">The quiet browser. Built for architecture.</span></div>\n");
     out.push_str(&format!(
         "  <div class=\"top-actions\"><span class=\"private-badge\">{} Private tab</span><button class=\"pill\" type=\"button\" data-open-page=\"settings\">Settings</button><button class=\"pill\" type=\"button\" data-open-page=\"about\">About</button></div>\n",
         LOCK_SVG
